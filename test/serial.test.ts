@@ -565,7 +565,7 @@ function asciiDecode(bytes: Uint8Array): string {
     return text;
 }
 
-describe("wired auto-bind", () => {
+describe("wired auto-bind", { skip: process.platform !== "linux" && "rfcomm auto-bind is linux-only" }, () => {
     const paired = "Device 00:11:22:33:44:55 HaritoraX Wired\n";
     const connected = "Connected: yes\n";
     const spp = "Service Name: Serial Port\nChannel: 1\n";
