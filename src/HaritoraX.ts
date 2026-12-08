@@ -147,7 +147,7 @@ export class HaritoraX {
     // check what endpoints every connection can see, serial ports and BLE peripherals
     discover(options?: ListOptions): Promise<EndpointDescriptor[]> {
         if (this.#disposed || options?.signal?.aborted) return Promise.resolve(this.getEndpoints());
-        if (this.#scanning) return this.#scanning;
+        if (this.#scanning) return this.#scanning.then(() => this.getEndpoints());
 
         const controller = new AbortController();
         const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
@@ -162,7 +162,7 @@ export class HaritoraX {
         });
 
         this.#scanning = done;
-        return done;
+        return done.then(() => this.getEndpoints());
     }
 
     async #scan(signal: AbortSignal, generation: number, options?: ListOptions): Promise<EndpointDescriptor[]> {

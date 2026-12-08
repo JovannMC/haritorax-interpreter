@@ -175,6 +175,7 @@ export class SerialConnection implements Connection {
             const probe = await this.#probeSerialPort(port, signal, remaining());
             if (probe.wired) {
                 wiredEndpoints.add(port.path);
+                this.#wiredEndpoints.add(port.path);
                 endpoints.push({
                     id: port.path,
                     connection: this.kind,
@@ -194,6 +195,7 @@ export class SerialConnection implements Connection {
             if (signal?.aborted || Date.now() >= deadlineAt) break;
             if (this.#ports.has(port.path)) {
                 if (this.#wiredEndpoints.has(port.path)) {
+                    wiredEndpoints.add(port.path);
                     endpoints.push({
                         id: port.path,
                         connection: this.kind,
@@ -206,6 +208,7 @@ export class SerialConnection implements Connection {
 
             if ((await this.#probeSerialPort(port, signal, remaining())).wired) {
                 wiredEndpoints.add(port.path);
+                this.#wiredEndpoints.add(port.path);
                 endpoints.push({
                     id: port.path,
                     connection: this.kind,

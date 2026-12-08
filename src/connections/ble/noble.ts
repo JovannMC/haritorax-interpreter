@@ -68,6 +68,7 @@ class NobleBleBackend implements BleBackend {
     readonly #adapterWaiters = new Set<(error: HaritoraXError) => void>();
     #disposed = false;
     #scanStartPending: Promise<void> | undefined;
+    #scanGeneration = 0;
     readonly #onNativeError = (cause: unknown): void => this.#adapterFailure(cause);
     readonly #onStateChange = (state: string): void => {
         if (state !== "poweredOn" && (this.#adapterWaiters.size || this.#open.size)) this.#adapterFailure(undefined, state);
@@ -146,6 +147,7 @@ class NobleBleBackend implements BleBackend {
         if (options?.signal?.aborted) return [];
         if (this.#scanStartPending) await this.#scanStartPending;
         if (this.#disposed || options?.signal?.aborted) return [];
+        const generation = ++this.#scanGeneration;
         const scanController = new AbortController();
         const signal = options?.signal ? AbortSignal.any([options.signal, scanController.signal]) : scanController.signal;
         const scanStartedAt = Date.now();
@@ -190,7 +192,8 @@ class NobleBleBackend implements BleBackend {
             const startOperation = this.#noble.startScanningAsync([], false);
             const pendingStart = startOperation
                 .then(async () => {
-                    if (signal.aborted || this.#disposed) await this.#noble.stopScanningAsync();
+                    if (!signal.aborted && !this.#disposed) return;
+                    if (generation === this.#scanGeneration) await this.#noble.stopScanningAsync();
                 })
                 .catch(() => {})
                 .finally(() => {
@@ -237,7 +240,17 @@ class NobleBleBackend implements BleBackend {
                 serviceUuids,
             })),
         });
+        this.#evictUnusedPeripherals(found);
         return results;
+    }
+
+    #evictUnusedPeripherals(found: ReadonlyMap<string, BlePeripheralSummary>): void {
+        for (const id of [...this.#peripherals.keys()]) {
+            if (this.#open.has(id) || this.#opening.has(id)) continue;
+            if (parseBleDeviceName(found.get(id)?.localName)) continue;
+
+            this.#peripherals.delete(id);
+        }
     }
 
     async open(peripheralId: string): Promise<void> {

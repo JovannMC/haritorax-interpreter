@@ -576,4 +576,36 @@ describe("BLE native error propagation", () => {
         await assert.rejects(connection.close("ble-1"), (error: unknown) => error === failure);
         await connection.dispose();
     });
+
+    it("evicts cached peripherals that are neither tracked nor open", async () => {
+        const native = new Noble();
+        const connection = ble(native);
+        const haritora = native.peripheral;
+        const stranger = new Peripheral();
+        stranger.id = "stranger";
+        stranger.advertisement = { localName: "JBL Flip 4", serviceUuids: [] };
+
+        // advertise both on the first scan
+        native.startScanningAsync = () => {
+            native.emit("discover", haritora);
+            native.emit("discover", stranger);
+            return Promise.resolve();
+        };
+
+        const first = await connection.list();
+        assert.deepEqual(
+            first.map((endpoint) => endpoint.id),
+            ["ble-1"],
+        );
+
+        // the stranger no longer advertises: its cached Peripheral should be dropped, the HaritoraX kept
+        native.startScanningAsync = () => Promise.resolve();
+        await connection.list();
+
+        // a stranger id open() would previously still find the stale cached peripheral
+        await assert.rejects(connection.open("stranger"));
+
+        await connection.dispose();
+        assert.equal(typeof stranger.on, "function");
+    });
 });

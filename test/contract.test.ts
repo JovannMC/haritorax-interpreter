@@ -77,6 +77,21 @@ describe("connection contract", () => {
         assert.equal(connection.kind, "serial");
     });
 
+    it("gives concurrent discover() callers their own endpoint array", async () => {
+        const app = createHaritoraX({ connections: [memoryConnection(["COM4", "COM5"])], logLevel: "silent" });
+
+        const [first, second] = await Promise.all([app.discover(), app.discover()]);
+
+        assert.notEqual(first, second, "callers must not share the result array");
+        assert.equal(first.length, 2);
+        assert.equal(second.length, 2);
+
+        // one caller clearing its result must not corrupt the other's
+        first.length = 0;
+        assert.equal(second.length, 2);
+        assert.equal(app.getEndpoints().length, 2);
+    });
+
     it("returns live device views that skip the copy but must not be retained", async () => {
         const connection = memoryConnection();
         const app = createHaritoraX({ connections: [connection], logLevel: "silent" });
@@ -345,8 +360,6 @@ describe("container discovery and connection", () => {
         const third = app.discover();
 
         assert.equal(listCalls, 1, "the scan starts once, not once per caller");
-        assert.equal(second, first, "a concurrent call joins the in-flight scan");
-        assert.equal(third, first);
 
         finish!();
         const [a, b, c] = await Promise.all([first, second, third]);
@@ -355,8 +368,11 @@ describe("container discovery and connection", () => {
             a.map((descriptor) => descriptor.id),
             ["ble-1"],
         );
-        assert.equal(a, b, "every caller gets the same settled result");
-        assert.equal(a, c);
+        // the scan is shared, the result is not: each caller owns its array
+        assert.notEqual(a, b, "a concurrent call joins the scan but gets its own array");
+        assert.notEqual(a, c);
+        assert.deepEqual(b, a);
+        assert.deepEqual(c, a);
 
         // once the scan settles, a fresh call starts a new scan
         listCalls = 0;
