@@ -223,6 +223,59 @@ describe("device registry", () => {
         }
     });
 
+    it("clears rssi when a tracker times out", () => {
+        mock.timers.enable({ apis: ["setTimeout", "Date"] });
+        try {
+            const { registry } = create();
+            registry.register(registration());
+            registry.setRssi("AAAAA7:0", -64, -70);
+            assert.equal(registry.getTracker("AAAAA7:0")?.rssi, -64);
+
+            mock.timers.tick(10_000);
+
+            const tracker = registry.getTracker("AAAAA7:0");
+            assert.equal(tracker?.connected, false);
+            assert.equal(tracker?.rssi, undefined);
+            assert.equal(tracker?.sensorRssi, undefined);
+        } finally {
+            mock.timers.reset();
+        }
+    });
+
+    it("removes one slot's device and leaves the others", () => {
+        const { emitter, registry } = create();
+        registry.register(registration());
+        registry.register(registration({ deviceId: "B1TEST", endpointId: "COM5" }));
+
+        const disconnected: string[] = [];
+        emitter.on("device:disconnected", ({ deviceId, reason }) => disconnected.push(`${deviceId}:${reason}`));
+
+        registry.removeDeviceAt("COM4", "0", "requested");
+
+        assert.deepEqual(disconnected, ["AAAAA7:requested"]);
+        assert.deepEqual(
+            registry.listDevices().map((device) => device.deviceId),
+            ["B1TEST"],
+        );
+        // the forgotten slot can't be handed back by a later lookup
+        assert.equal(registry.deviceAt("COM4", "0"), undefined);
+    });
+
+    it("does not remove a device that moved to another slot", () => {
+        const { emitter, registry } = create();
+        registry.register(registration());
+        registry.register(registration({ endpointId: "COM5" }));
+
+        const disconnected: string[] = [];
+        emitter.on("device:disconnected", ({ deviceId }) => disconnected.push(`${deviceId}:${deviceId}`));
+
+        // COM4:0 is now empty; the serial lives on COM5, so removing the old slot must leave it alone
+        registry.removeDeviceAt("COM4", "0", "requested");
+
+        assert.deepEqual(disconnected, []);
+        assert.equal(registry.getDevice("AAAAA7")?.endpointId, "COM5");
+    });
+
     it("emits settings only when they change", () => {
         const { emitter, registry } = create();
         registry.register(registration());

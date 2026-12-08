@@ -310,7 +310,7 @@ export class BleController implements ProtocolHandler {
         this.#cancelBodyPartWait(endpointId);
         this.#latencies.delete(endpointId);
         for (const key of this.#lastButtonPress.keys()) {
-            if (key.startsWith(endpointId)) this.#lastButtonPress.delete(key);
+            if (key.startsWith(`${endpointId}:`)) this.#lastButtonPress.delete(key);
         }
     }
 

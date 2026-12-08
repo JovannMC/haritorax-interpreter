@@ -979,20 +979,44 @@ describe("pairing", () => {
         assert.equal((error as { code?: string }).code, "NOT_CONNECTED");
     });
 
-    it("unpairs and clears the body part", async () => {
+    it("unpairs, deregisters the slot's device, and clears its tracker state", async () => {
         const { app, serial } = await connected();
         serial.emitFrame(INFO);
         serial.emitFrame("r0:110070200000");
         serial.emitFrame("o:3040");
 
         const unpaired: Array<{ endpointId: string; slot: string }> = [];
+        const disconnected: Array<{ deviceId: string; endpointId: string; reason: string }> = [];
         app.on("unpaired", (event) => unpaired.push(event));
+        app.on("device:disconnected", (event) => disconnected.push(event));
+
+        assert.deepEqual(
+            app.getDevices().map((device) => device.deviceId),
+            ["AAAAA7"],
+        );
 
         await app.unpair("COM4", 0);
 
         assert.deepEqual(serial.writes, ["COM4:o:3041", "COM4:o:3040"]);
-        assert.equal(app.getBodyPart("AAAAA7:0"), "unassigned");
         assert.deepEqual(unpaired, [{ endpointId: "COM4", slot: "0" }]);
+        // no ghost device stays in listings or the devices stream
+        assert.deepEqual(disconnected, [{ deviceId: "AAAAA7", endpointId: "COM4", reason: "requested" }]);
+        assert.deepEqual(app.getDevices(), []);
+        assert.equal(app.getBodyPart("AAAAA7:0"), undefined);
+    });
+
+    it("leaves the other slot's device after unpairing one slot", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(INFO);
+        serial.emitFrame(INFO_SLOT_1);
+        serial.emitFrame("o:3040");
+
+        await app.unpair("COM4", 0);
+
+        assert.deepEqual(
+            app.getDevices().map((device) => device.deviceId),
+            ["EEEEE1"],
+        );
     });
 });
 

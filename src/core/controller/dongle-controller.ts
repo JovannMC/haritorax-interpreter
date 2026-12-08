@@ -1039,12 +1039,18 @@ export class DongleController {
     }
 
     #forgetIdentity(endpointId: string, slot: string): void {
-        this.#identities.delete(endpointSlotKey(endpointId, slot));
+        const key = endpointSlotKey(endpointId, slot);
+        this.#identities.delete(key);
+        this.#buttons.delete(key);
+        this.#settingsEchoes.delete(key);
+        this.#settingsEchoAt.delete(key);
+        for (const tag of [...this.#lastButtonPress.keys()]) {
+            if (tag.startsWith(`${key}:`)) this.#lastButtonPress.delete(tag);
+        }
+        this.#cancelBodyPartWait(key);
+        this.#settleSettingsRead(key, undefined, new HaritoraXError("NOT_CONNECTED", `${endpointId}:${slot} was unpaired`));
 
-        const device = this.#registry.deviceAt(endpointId, slot);
-        if (!device) return;
-
-        this.#registry.setTrackers(device.deviceId, unassignedParts(device.imuCount));
+        this.#registry.removeDeviceAt(endpointId, slot, "requested");
     }
 }
 

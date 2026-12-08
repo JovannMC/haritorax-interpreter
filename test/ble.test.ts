@@ -694,6 +694,41 @@ describe("BLE device", () => {
         });
     }
 
+    it("keeps another endpoint's button debounce when one endpoint is forgotten", async () => {
+        const backend = new FakeBleBackend();
+        const first: FakeDevice = { localName: "HaritoraX2-BBBBB0", serial: "BBBBB0", model: "MC4B", version: "1.0.30" };
+        const second: FakeDevice = { localName: "HaritoraX2-BBBBB1", serial: "BBBBB1", model: "MC4B", version: "1.0.30" };
+        backend.peripherals.length = 0;
+        backend.peripherals.push(
+            { id: "ble-1", localName: first.localName, rssi: -52 },
+            { id: "ble-10", localName: second.localName, rssi: -60 },
+        );
+
+        const connection = new BleConnection(backend, { scanTimeoutMs: 1 });
+        const app = createHaritoraX({ connections: [connection], logLevel: "silent" });
+        await app.discover();
+        await app.connect("ble-1");
+        await app.connect("ble-10");
+        for (const [characteristic, data] of identityFrames(first)) backend.emit("ble-1", characteristic, data);
+        for (const [characteristic, data] of identityFrames(second)) backend.emit("ble-10", characteristic, data);
+
+        mock.timers.enable({ apis: ["Date"] });
+        try {
+            const buttons: string[] = [];
+            app.on("button", ({ deviceId, button }) => buttons.push(`${deviceId}:${button}`));
+
+            backend.emit("ble-10", "main-button", byte(1));
+            // forgetting ble-1 must not also clear ble-10's debounce entry
+            await app.disconnect("ble-1");
+            backend.emit("ble-10", "main-button", byte(1));
+
+            assert.deepEqual(buttons, ["BBBBB1:main"]);
+        } finally {
+            mock.timers.reset();
+            await app.dispose();
+        }
+    });
+
     it("disables debounce when buttonDebounceMs is 0", async () => {
         const { app, backend } = await connected(HX2_DEVICE, 0);
         mock.timers.enable({ apis: ["Date"] });

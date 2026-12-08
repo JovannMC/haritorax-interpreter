@@ -432,6 +432,24 @@ export class DeviceRegistry {
         this.#emitDevices();
     }
 
+    // drop one endpoint/slot pair, e.g. after its tracker was unpaired from the dongle
+    removeDeviceAt(endpointId: string, slot: string, reason: DisconnectReason): void {
+        const registrations = this.#registrations.get(endpointId);
+        const registration = registrations?.get(slot);
+        registrations?.delete(slot);
+        if (registrations?.size === 0) this.#registrations.delete(endpointId);
+        if (!registration) return;
+
+        const device = this.#devices.get(registration.deviceId);
+        // the serial may have moved to another slot since it was registered here
+        if (device?.endpointId !== endpointId || device.slot !== slot) return;
+
+        for (const tracker of device.trackers) this.disconnectTracker(tracker, reason);
+        this.#devices.delete(device.deviceId);
+        this.#emitter.emit("device:disconnected", { deviceId: device.deviceId, endpointId, reason });
+        this.#emitDevices();
+    }
+
     dispose(): void {
         for (const tracker of this.#trackers.values()) clearTrackerTimeout(tracker);
         this.#trackers.clear();
@@ -528,6 +546,9 @@ export class DeviceRegistry {
             if (!state.snapshot.connected) return;
 
             state.snapshot.connected = false;
+            // a disconnected tracker must not keep reporting a signal strength
+            state.snapshot.rssi = undefined;
+            state.snapshot.sensorRssi = undefined;
             this.#log.debug(`Tracker timed out: ${state.snapshot.trackerId}`, {
                 deviceId: state.snapshot.deviceId,
                 endpointId: state.snapshot.endpointId,
