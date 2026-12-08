@@ -322,6 +322,12 @@ export class HaritoraX {
         return this.#dongle.getChannel(endpointId);
     }
 
+    #isWiredEndpoint(endpointId: string): boolean {
+        const descriptor = this.#endpoints.find((endpoint) => endpoint.id === endpointId);
+        if (descriptor?.model === "wired") return true;
+        return this.#registry.deviceAt(endpointId, "0")?.model === "wired";
+    }
+
     setChannel(endpointId: string, channel: number): Promise<void> {
         return this.#withEndpointOperation(endpointId, () => this.#dongle.setChannel(endpointId, channel));
     }
@@ -348,10 +354,13 @@ export class HaritoraX {
         if (options?.force) {
             if (this.#endpointOwners.get(endpointId)?.kind === "ble")
                 return this.#withEndpointOperation(endpointId, () => this.#ble.refreshLatency(endpointId));
+            if (this.#isWiredEndpoint(endpointId))
+                return this.#withEndpointOperation(endpointId, () => this.#wired.refreshLatency(endpointId));
             return this.#withEndpointOperation(endpointId, () => this.#dongle.refreshLatency(endpointId));
         }
 
         if (this.#endpointOwners.get(endpointId)?.kind === "ble") return this.#ble.getLatency(endpointId);
+        if (this.#isWiredEndpoint(endpointId)) return this.#wired.getLatency(endpointId);
         return this.#dongle.getLatency(endpointId);
     }
 
@@ -511,6 +520,7 @@ export class HaritoraX {
     }
 
     async disconnect(endpointId: string): Promise<void> {
+        this.#cancelPendingWork(endpointId);
         return this.#withEndpointOperation(endpointId, async () => {
             if (!this.#open.has(endpointId)) return;
 
@@ -686,6 +696,11 @@ export class HaritoraX {
         this.#registry.removeDevicesAtEndpoint(endpointId, reason);
         const handler = this.#handlers.get(endpointId) ?? this.#dongle;
         handler.forgetEndpoint(endpointId);
+    }
+
+    #cancelPendingWork(endpointId: string): void {
+        const handler = this.#handlers.get(endpointId) ?? this.#dongle;
+        handler.cancelPending(endpointId);
     }
 
     #onBleRssi(endpointId: string, rssi: number): void {

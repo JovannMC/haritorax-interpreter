@@ -314,6 +314,10 @@ export class BleController implements ProtocolHandler {
         }
     }
 
+    cancelPending(endpointId: string): void {
+        this.#cancelBodyPartWait(endpointId);
+    }
+
     getLatency(endpointId: string): number | undefined {
         return this.#latencies.get(endpointId);
     }

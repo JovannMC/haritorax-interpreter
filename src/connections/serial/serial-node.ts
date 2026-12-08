@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { SerialConnection } from "./index.js";
 import type { SerialBackend, SerialOptions } from "./index.js";
 import type { Connection } from "../contract.js";
+import { Logger } from "../../lib/logging.js";
 
 // from haritora_setting.json in HaritoraConfigurator
 const BAUD_RATE = 500_000;
@@ -15,6 +16,8 @@ export interface NodeSerialOptions extends SerialOptions {
     autoBindWired?: boolean;
 }
 
+export type CommandRunner = (command: string, args: string[], timeoutMs: number, signal?: AbortSignal) => Promise<string>;
+
 export function createSerialConnection(options: NodeSerialOptions = {}): Connection {
     return new SerialConnection(options.backend ?? createNodeBackend(options), options);
 }
@@ -23,9 +26,11 @@ function createNodeBackend(options: NodeSerialOptions): SerialBackend {
     const binding = autoDetect();
     const operationTimeoutMs = options.operationTimeoutMs ?? 5_000;
 
+    const log = options.logger ?? new Logger("silent");
+
     return {
         list: async (listOptions) => {
-            if (options.autoBindWired) await autoBindWiredPorts(listOptions?.signal, operationTimeoutMs);
+            if (options.autoBindWired) await autoBindWiredPorts(log, listOptions?.signal, operationTimeoutMs);
             return waitWithDeadline(
                 binding.list(),
                 operationTimeoutMs,
@@ -55,40 +60,77 @@ function createNodeBackend(options: NodeSerialOptions): SerialBackend {
     };
 }
 
-async function autoBindWiredPorts(signal: AbortSignal | undefined, timeoutMs: number): Promise<void> {
+export async function autoBindWiredPorts(
+    log: Logger,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    run: CommandRunner = runCommand,
+): Promise<void> {
     if (process.platform !== "linux") return;
 
-    const devices = await runCommand("bluetoothctl", ["devices", "Paired"], timeoutMs, signal);
-    const candidates = [...devices.matchAll(/^Device\s+([0-9a-f:]{17})\s+(.+)$/gim)].filter((match) =>
-        /haritora/i.test(match[2] ?? ""),
-    );
+    try {
+        const devices = await run("bluetoothctl", ["devices", "Paired"], timeoutMs, signal);
+        const candidates = [...devices.matchAll(/^Device\s+([0-9a-f:]{17})\s+(.+)$/gim)].filter((match) =>
+            /haritora/i.test(match[2] ?? ""),
+        );
 
-    for (const candidate of candidates) {
-        const address = candidate[1];
-        if (!address) continue;
+        for (const candidate of candidates) {
+            if (signal?.aborted) return;
 
-        const info = await runCommand("bluetoothctl", ["info", address], timeoutMs, signal);
-        if (!/Connected:\s+yes/i.test(info)) continue;
+            const address = candidate[1];
+            if (!address) continue;
 
-        const records = await runCommand("sdptool", ["browse", address], timeoutMs, signal);
-        if (!hasSerialPortService(records)) continue;
+            const info = await run("bluetoothctl", ["info", address], timeoutMs, signal);
+            if (!/Connected:\s+yes/i.test(info)) continue;
 
-        const channel = /Channel:\s*(\d+)/i.exec(records)?.[1];
-        if (!channel) continue;
+            const records = await run("sdptool", ["browse", address], timeoutMs, signal);
+            if (!hasSerialPortService(records)) continue;
 
-        const device = await firstFreeRfcommDevice(timeoutMs, signal);
-        if (device === undefined) return;
+            const channel = /Channel:\s*(\d+)/i.exec(records)?.[1];
+            if (!channel) continue;
 
-        await runCommand("rfcomm", ["bind", String(device), address, channel], timeoutMs, signal);
+            const device = await firstFreeRfcommDevice(run, timeoutMs, signal);
+            if (device === undefined) return;
+
+            await bindRfcomm(log, run, device, address, channel, timeoutMs, signal);
+        }
+    } catch (error) {
+        reportBindFailure(log, error, "enumerate paired Bluetooth devices");
     }
+}
+
+async function bindRfcomm(
+    log: Logger,
+    run: CommandRunner,
+    device: number,
+    address: string,
+    channel: string,
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+): Promise<void> {
+    try {
+        await run("rfcomm", ["bind", String(device), address, channel], timeoutMs, signal);
+        log.debug(`Bound ${address} to rfcomm${device}`);
+    } catch (error) {
+        reportBindFailure(log, error, `bind ${address} to rfcomm${device}`);
+    }
+}
+
+function reportBindFailure(log: Logger, error: unknown, action: string): void {
+    const hint = /operation not permitted|permission denied|eacces/i.test(String(error))
+        ? " (run `sudo rfcomm bind <dev> <address> <channel>` or grant Bluetooth permissions)"
+        : "";
+    log.warn(
+        `Could not ${action}, wired serial discovery is unavailable: ${error instanceof Error ? error.message : String(error)}${hint}`,
+    );
 }
 
 function hasSerialPortService(records: string): boolean {
     return /Serial Port|0x1101|00001101-0000-1000-8000-00805f9b34fb/i.test(records);
 }
 
-async function firstFreeRfcommDevice(timeoutMs: number, signal?: AbortSignal): Promise<number | undefined> {
-    const existing = await runCommand("rfcomm", ["-a"], timeoutMs, signal);
+async function firstFreeRfcommDevice(run: CommandRunner, timeoutMs: number, signal?: AbortSignal): Promise<number | undefined> {
+    const existing = await run("rfcomm", ["-a"], timeoutMs, signal);
     const used = new Set(
         [...existing.matchAll(/rfcomm(\d+):/gi)].map((match) => Number.parseInt(match[1] ?? "", 10)).filter(Number.isInteger),
     );

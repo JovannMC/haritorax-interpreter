@@ -43,6 +43,8 @@ export class WiredController implements ProtocolHandler {
         string,
         { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
     >();
+    readonly #latencies = new Map<string, number>();
+    readonly #pingWaiters = new Map<string, { settle: () => void; reject: (error: Error) => void }>();
 
     constructor(options: WiredControllerOptions) {
         this.#emitter = options.emitter;
@@ -89,20 +91,63 @@ export class WiredController implements ProtocolHandler {
     forgetEndpoint(endpointId: string): void {
         this.#states.delete(endpointId);
         this.#infos.delete(endpointId);
+        this.#latencies.delete(endpointId);
         this.#rejectRefresh(this.#batteryWaiters, endpointId);
         this.#rejectRefresh(this.#infoWaiters, endpointId);
+    }
+
+    cancelPending(endpointId: string): void {
+        this.#rejectRefresh(this.#batteryWaiters, endpointId);
+        this.#rejectRefresh(this.#infoWaiters, endpointId);
+        this.#rejectPing(endpointId);
     }
 
     dispose(): void {
         for (const endpointId of this.#batteryWaiters.keys()) this.#rejectRefresh(this.#batteryWaiters, endpointId);
         for (const endpointId of this.#infoWaiters.keys()) this.#rejectRefresh(this.#infoWaiters, endpointId);
+        for (const endpointId of [...this.#pingWaiters.keys()]) this.#rejectPing(endpointId);
         this.#states.clear();
         this.#infos.clear();
+        this.#latencies.clear();
     }
 
     async refreshTracker(endpointId: string): Promise<void> {
         await this.#requestRefresh(endpointId, "v", this.#batteryWaiters);
         await this.#requestRefresh(endpointId, "i", this.#infoWaiters);
+    }
+
+    // unconfirmed if this is correct, this is purely from firmware findings and not a live capture (i don't have wired trackers)
+    refreshLatency(endpointId: string): Promise<number> {
+        if (this.#pingWaiters.has(endpointId))
+            throw new HaritoraXError("BUSY", `A latency refresh is already in progress for ${endpointId}`);
+
+        return new Promise<number>((resolve, reject) => {
+            const startedAt = performance.now();
+            const timer = setTimeout(() => {
+                if (this.#pingWaiters.get(endpointId)?.settle !== settle) return;
+                this.#pingWaiters.delete(endpointId);
+                reject(new HaritoraXError("TIMEOUT", `Latency refresh timed out for ${endpointId}`));
+            }, 3_000);
+
+            const settle = (): void => {
+                clearTimeout(timer);
+                this.#pingWaiters.delete(endpointId);
+                const latency = performance.now() - startedAt;
+                this.#latencies.set(endpointId, latency);
+                resolve(latency);
+            };
+
+            this.#pingWaiters.set(endpointId, { settle, reject });
+            this.#write(endpointId, "report send status\n").catch((error: unknown) => {
+                clearTimeout(timer);
+                this.#pingWaiters.delete(endpointId);
+                reject(toError(error));
+            });
+        });
+    }
+
+    getLatency(endpointId: string): number | undefined {
+        return this.#latencies.get(endpointId);
     }
 
     async setSettings(endpointIds: readonly string[], settings: TrackerSettings): Promise<void> {
@@ -130,6 +175,7 @@ export class WiredController implements ProtocolHandler {
         const state = this.#states.get(endpointId);
         if (state) this.#register(endpointId, info, state);
         this.#resolveRefresh(this.#infoWaiters, endpointId);
+        this.#pingWaiters.get(endpointId)?.settle();
     }
 
     #onState(endpointId: string, payload: string): void {
@@ -137,6 +183,8 @@ export class WiredController implements ProtocolHandler {
         if (!state) throw new HaritoraXError("DECODE_FAILED", "Invalid wired state frame");
 
         this.#states.set(endpointId, state);
+
+        this.#pingWaiters.get(endpointId)?.settle();
 
         const device = this.#registry.deviceAt(endpointId, WIRED_SLOT);
         if (device) {
@@ -208,6 +256,13 @@ export class WiredController implements ProtocolHandler {
                 reject(toError(error));
             });
         });
+    }
+
+    #rejectPing(endpointId: string): void {
+        const waiter = this.#pingWaiters.get(endpointId);
+        if (!waiter) return;
+        this.#pingWaiters.delete(endpointId);
+        waiter.reject(new HaritoraXError("NOT_CONNECTED", `${endpointId} disconnected`));
     }
 
     #resolveRefresh(

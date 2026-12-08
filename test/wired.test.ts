@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
+import { setImmediate } from "node:timers";
 import { fromByteArray as encodeBase64, toByteArray as decodeBase64 } from "base64-js";
 import { createHaritoraX } from "../dist/index.js";
 import type { Frame, ListOptions } from "../dist/connections/contract.js";
@@ -117,6 +118,11 @@ async function connected() {
     await app.connect(ENDPOINT);
 
     return { app, serial };
+}
+
+// lets promises waiting on a write or a mocked timer run
+async function flush(): Promise<void> {
+    for (let index = 0; index < 5; index++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 describe("wired device", () => {
@@ -348,6 +354,53 @@ describe("wired device", () => {
             .catch((err: unknown) => err);
 
         assert.equal((error as { code?: string }).code, "DEVICE_NOT_FOUND");
+    });
+
+    it("measures latency from a solicited status frame, not the unsolicited ones", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(STATE_5);
+        serial.emitFrame(INFO);
+
+        const pending = app.getLatency(ENDPOINT, { force: true });
+        await flush();
+
+        // `i:` is sent once at connect, so the probe asks for a status frame instead
+        assert.ok(
+            serial.writes.includes(`${ENDPOINT}:report send status\n`),
+            `expected a status request, got ${JSON.stringify(serial.writes)}`,
+        );
+        assert.equal(app.getLatency(ENDPOINT), undefined, "no cached latency before the reply");
+
+        serial.emitFrame(STATE_5);
+        const latency = await pending;
+        assert.equal(typeof latency, "number");
+        assert.ok(latency >= 0);
+        assert.equal(app.getLatency(ENDPOINT), latency);
+    });
+
+    it("does not hold a disconnect behind an unanswered wired refresh", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(STATE_5);
+        serial.emitFrame(INFO);
+
+        mock.timers.enable({ apis: ["setTimeout"] });
+        try {
+            const refresh = app.refreshTracker("0000003:0").catch((error: unknown) => error);
+            await flush();
+            assert.ok(serial.writes.includes(`${ENDPOINT}:v:`));
+
+            let disconnected = false;
+            const disconnecting = app.disconnect(ENDPOINT).then(() => {
+                disconnected = true;
+            });
+            await flush();
+
+            assert.equal(disconnected, true, "disconnect waited for the refresh");
+            assert.equal(((await refresh) as { code?: string }).code, "NOT_CONNECTED");
+            await disconnecting;
+        } finally {
+            mock.timers.reset();
+        }
     });
 });
 

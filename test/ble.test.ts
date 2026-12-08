@@ -996,6 +996,30 @@ describe("setting the body part over BLE", () => {
         }
     });
 
+    it("does not hold a disconnect behind an unconfirmed body part", async () => {
+        const { app } = await connected();
+
+        mock.timers.enable({ apis: ["setTimeout"] });
+        try {
+            const pending = app.setBodyPart("BBBBB0", "rightAnkle").catch((error: unknown) => error);
+            await settle();
+
+            let disconnected = false;
+            const disconnecting = app.disconnect("ble-1").then(() => {
+                disconnected = true;
+            });
+            await settle();
+
+            // the confirmation wait is cancelled rather than left to its 2 s timeout
+            assert.equal(disconnected, true, "disconnect waited for the body-part confirmation");
+            assert.equal(((await pending) as { code?: string }).code, "NOT_CONNECTED");
+            await disconnecting;
+        } finally {
+            mock.timers.reset();
+            await app.dispose();
+        }
+    });
+
     it("doesn't wait when the tracker already has that body part, it doesn't notify then", async () => {
         const { app, backend } = await connected();
 

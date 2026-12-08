@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createSerialConnection } from "../dist/connections/serial/serial-node.js";
+import { autoBindWiredPorts, createSerialConnection } from "../dist/connections/serial/serial-node.js";
+import { Logger } from "../dist/lib/logging.js";
 import type { PortSummary, SerialBackend, SerialPort } from "../dist/connections/serial/serial-node.js";
 import type { Frame } from "../dist/connections/contract.js";
 import type { ConnectionErrorEvent, DisconnectReason } from "../dist/types.js";
@@ -563,3 +564,83 @@ function asciiDecode(bytes: Uint8Array): string {
     for (const byte of bytes) text += String.fromCharCode(byte);
     return text;
 }
+
+describe("wired auto-bind", () => {
+    const paired = "Device 00:11:22:33:44:55 HaritoraX Wired\n";
+    const connected = "Connected: yes\n";
+    const spp = "Service Name: Serial Port\nChannel: 1\n";
+    const empty = "";
+
+    // a runner that answers each command by name, so the test never spawns a real process
+    function runner(overrides: Partial<Record<string, () => Promise<string>>> = {}) {
+        const seen: string[] = [];
+        const run = (command: string, args: string[]): Promise<string> => {
+            seen.push(`${command} ${args.join(" ")}`.trim());
+            const handler = overrides[command];
+            if (handler) return handler();
+            if (command === "bluetoothctl" && args[0] === "devices") return Promise.resolve(paired);
+            if (command === "bluetoothctl") return Promise.resolve(connected);
+            if (command === "sdptool") return Promise.resolve(spp);
+            return Promise.resolve(empty);
+        };
+        return { run, seen };
+    }
+
+    const noop = new Logger("silent");
+
+    it("binds a paired wired tracker to the first free rfcomm device", async () => {
+        const { run, seen } = runner();
+        await autoBindWiredPorts(noop, undefined, 1_000, run);
+
+        assert.ok(seen.includes("rfcomm bind 0 00:11:22:33:44:55 1"), JSON.stringify(seen));
+    });
+
+    it("does not reject when the binding tool is missing", async () => {
+        const { run } = runner({ rfcomm: () => Promise.reject(new Error("spawn rfcomm ENOENT")) });
+        await assert.doesNotReject(autoBindWiredPorts(noop, undefined, 1_000, run));
+    });
+
+    it("does not reject when binding is denied by permissions", async () => {
+        const denied = () => Promise.reject(new Error("Can not create RFCOMM TTY: Operation not permitted"));
+        const { run } = runner({ rfcomm: denied });
+        await assert.doesNotReject(autoBindWiredPorts(noop, undefined, 1_000, run));
+    });
+
+    it("does not reject when bluetoothctl is unavailable", async () => {
+        const { run } = runner({ bluetoothctl: () => Promise.reject(new Error("spawn bluetoothctl ENOENT")) });
+        await assert.doesNotReject(autoBindWiredPorts(noop, undefined, 1_000, run));
+    });
+
+    it("logs a hint about sudo when binding is denied", async () => {
+        const messages: string[] = [];
+        const logger = new Logger("warn", (entry) => messages.push(entry.message));
+        const denied = () => Promise.reject(new Error("Can not create RFCOMM TTY: Operation not permitted"));
+        const { run } = runner({ rfcomm: denied });
+
+        await autoBindWiredPorts(logger, undefined, 1_000, run);
+
+        assert.ok(
+            messages.some((message) => /sudo rfcomm bind/.test(message)),
+            JSON.stringify(messages),
+        );
+    });
+
+    it("keeps going after one device fails to bind", async () => {
+        let binds = 0;
+        const run = (command: string, args: string[]): Promise<string> => {
+            if (command === "bluetoothctl" && args[0] === "devices")
+                return Promise.resolve("Device 00:11:22:33:44:55 HaritoraX A\nDevice 66:77:88:99:aa:bb HaritoraX B\n");
+            if (command === "bluetoothctl") return Promise.resolve(connected);
+            if (command === "sdptool") return Promise.resolve(spp);
+            if (command === "rfcomm" && args[0] === "bind") {
+                binds++;
+                if (binds === 1) return Promise.reject(new Error("Can not create RFCOMM TTY: Operation not permitted"));
+                return Promise.resolve(empty);
+            }
+            return Promise.resolve(empty);
+        };
+
+        await assert.doesNotReject(autoBindWiredPorts(noop, undefined, 1_000, run));
+        assert.equal(binds, 2);
+    });
+});

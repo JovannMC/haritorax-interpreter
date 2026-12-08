@@ -93,7 +93,7 @@ export class DongleController {
     readonly #settingsReads = new Map<string, SettingsRead>();
     readonly #latencies = new Map<string, number>();
     readonly #pingSentAt = new Map<string, number>();
-    readonly #pingWaiters = new Map<string, { resolve: (latency: number) => void }>();
+    readonly #pingWaiters = new Map<string, { resolve: (latency: number) => void; reject: (error: Error) => void }>();
     readonly #batteryWaiters = new Map<
         string,
         { resolve: (battery: BatteryInfo) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
@@ -129,6 +129,14 @@ export class DongleController {
         const { portId, channel } = this.#pairingSlot(endpointId, slot);
         if (this.#pairings.has(endpointId)) {
             throw new HaritoraXError("BUSY", `Pairing is already in progress on ${endpointId}`);
+        }
+
+        const register = this.#registers.get(endpointId);
+        if (register !== undefined && !isSlotUnpaired(register, portId)) {
+            throw new HaritoraXError(
+                "BUSY",
+                `Slot ${portId} on ${endpointId} already has a tracker, unpair it before pairing again`,
+            );
         }
 
         const completion = this.#pairings.wait(endpointId, this.#pairingTimeoutMs);
@@ -231,7 +239,7 @@ export class DongleController {
             };
 
             this.#pingSentAt.set(endpointId, started);
-            this.#pingWaiters.set(endpointId, { resolve: finish });
+            this.#pingWaiters.set(endpointId, { resolve: finish, reject });
 
             this.#write(endpointId, "i:").catch((error: unknown) => {
                 clearTimeout(timer);
@@ -524,6 +532,24 @@ export class DongleController {
 
         for (const key of this.#lastButtonPress.keys()) {
             if (key.startsWith(prefix)) this.#lastButtonPress.delete(key);
+        }
+    }
+
+    cancelPending(endpointId: string): void {
+        const error = new HaritoraXError("NOT_CONNECTED", `${endpointId} disconnected`);
+        for (const key of this.#bodyPartWaits.keys()) {
+            if (key.startsWith(`${endpointId}:`)) this.#cancelBodyPartWait(key);
+        }
+        for (const key of this.#settingsReads.keys()) {
+            if (key.startsWith(`${endpointId}:`)) this.#settleSettingsRead(key, undefined, error);
+        }
+        this.#rejectRefreshWaiters(endpointId, error);
+        this.#pairings.cancel(endpointId);
+
+        const pingWaiter = this.#pingWaiters.get(endpointId);
+        if (pingWaiter) {
+            this.#pingWaiters.delete(endpointId);
+            pingWaiter.reject(error);
         }
     }
 

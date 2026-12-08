@@ -112,6 +112,7 @@ async function connected(buttonDebounceMs?: number) {
 const INFO = 'i0:{"version":"1.0.22","model":"mc3s","imu_num":1,"serial no":"AAAAA7"}';
 const INFO_DUAL = 'i0:{"version":"1.0.5","model":"mc4b","imu_num":2,"serial no":"CCCCC3"}';
 const INFO_SLOT_1 = 'i1:{"version":"1.0.22","model":"mc3s","imu_num":1,"serial no":"EEEEE1"}';
+const DONGLE_1_0_26 = 'i:{"version":"1.0.26","model":"GX6","serial no":"GGGGG0"}';
 
 describe("portable timer handles", () => {
     it("ignores numeric handles and unrefs Node-style timers", () => {
@@ -818,6 +819,59 @@ describe("tracker lifecycle", () => {
         }
     });
 
+    it("does not hold a disconnect behind an unanswered tracker refresh", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(INFO);
+
+        mock.timers.enable({ apis: ["setTimeout"] });
+        try {
+            // the refresh asks for the battery and nothing ever answers it
+            const refresh = app.refreshTracker("AAAAA7:0").catch((error: unknown) => error);
+            await flush();
+            assert.ok(serial.writes.some((write) => write === "COM4:v0:"));
+
+            let disconnected = false;
+            const disconnecting = app.disconnect("COM4").then(() => {
+                disconnected = true;
+            });
+            await flush();
+
+            // cancelling the waiter must settle the queued close, not wait out the 3 s refresh timeout
+            assert.equal(disconnected, true, "disconnect waited for the refresh");
+
+            const error = await refresh;
+            assert.equal((error as { code?: string }).code, "NOT_CONNECTED");
+            await disconnecting;
+        } finally {
+            mock.timers.reset();
+        }
+    });
+
+    it("does not hold a disconnect behind an unanswered latency ping", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(DONGLE_1_0_26);
+
+        mock.timers.enable({ apis: ["setTimeout"] });
+        try {
+            serial.emitFrame("o:3040");
+            const latency = app.getLatency("COM4", { force: true }).catch((error: unknown) => error);
+            await flush();
+            assert.ok(serial.writes.includes("COM4:i:"));
+
+            let disconnected = false;
+            const disconnecting = app.disconnect("COM4").then(() => {
+                disconnected = true;
+            });
+            await flush();
+
+            assert.equal(disconnected, true, "disconnect waited for the ping");
+            assert.equal(((await latency) as { code?: string }).code, "NOT_CONNECTED");
+            await disconnecting;
+        } finally {
+            mock.timers.reset();
+        }
+    });
+
     it("emits tracker, device and endpoint disconnects in order", async () => {
         const { app, serial } = await connected();
         serial.emitFrame(INFO);
@@ -897,7 +951,7 @@ describe("pairing", () => {
         assert.deepEqual(paired, [{ endpointId: "COM4", slot: "0" }]);
     });
 
-    it("times out when the slot already had a stored tracker before the attempt", async () => {
+    it("fails immediately when the slot already had a stored tracker before the attempt", async () => {
         const { app, serial } = await connected();
         serial.emitFrame("o:3040");
 
@@ -908,23 +962,17 @@ describe("pairing", () => {
         try {
             // slot 0 has a stored tracker (unpaired mark clear), so pairing needs an unpair first
             serial.emitFrame("r:310");
-            const pending = app.pair("COM4", 0).catch((error: unknown) => error);
-            await flush();
-            mock.timers.tick(1_000);
-            await flush();
+            const error = await app.pair("COM4", 0).catch((err: unknown) => err);
 
-            serial.emitFrame("r:310");
-            await flush();
+            // the outcome is already known, so the 30 s timeout is not spent on it
+            assert.equal((error as { code?: string }).code, "BUSY");
+            assert.match((error as Error).message, /already has a tracker/);
+            // nothing was written: pairing mode was never entered
+            assert.deepEqual(serial.writes, []);
             assert.deepEqual(paired, []);
-
-            mock.timers.tick(30_000);
-            const error = await pending;
-            assert.equal((error as { code?: string }).code, "TIMEOUT");
         } finally {
             mock.timers.reset();
         }
-
-        assert.deepEqual(paired, []);
     });
 
     it("pairs the second slot on its own unpaired mark", async () => {
@@ -1021,7 +1069,6 @@ describe("pairing", () => {
 });
 
 const DONGLE_1_1_1 = 'i:{"version":"1.1.1","model":"GX6","serial no":"GGGGG0"}';
-const DONGLE_1_0_26 = 'i:{"version":"1.0.26","model":"GX6","serial no":"GGGGG0"}';
 const INFO_DUAL_1_0_30 = 'i0:{"version":"1.0.30","model":"mc4b","imu_num":2,"serial no":"CCCCC3"}';
 const INFO_DUAL_1_1_1 = 'i0:{"version":"1.1.1","model":"mc4b","imu_num":2,"serial no":"CCCCC3"}';
 const SETTINGS = "o0:00000110107000";

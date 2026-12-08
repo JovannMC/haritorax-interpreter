@@ -6,5 +6,7 @@ export interface ProtocolHandler {
     handleBinaryFrame?(endpointId: string, characteristic: string, data: Uint8Array): void;
 
     forgetEndpoint(endpointId: string): void;
+    // reject work waiting on the endpoint without tearing down its state, used before a close so a pending refresh cannot hold the disconnect for its full timeout
+    cancelPending(endpointId: string): void;
     dispose(): void;
 }
