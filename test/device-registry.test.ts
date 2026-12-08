@@ -181,10 +181,100 @@ describe("device registry", () => {
             events.length = 0;
             assert.ok(registry.trackerSeenWithImuStatus("AAAAA7:0", "okay", 1));
 
-            assert.deepEqual(events, ["connected", "devices", "mag", "tap"]);
+            // every snapshot mutation now re-sends `devices`, so a caching consumer stays correct
+            assert.deepEqual(events, ["connected", "devices", "mag", "devices", "tap", "devices"]);
         } finally {
             mock.timers.reset();
         }
+    });
+
+    it("re-sends devices for battery, RSSI, accuracy and status mutations", () => {
+        const { emitter, registry } = create();
+        const device = registry.register(registration());
+
+        const snapshots: Array<Array<number | null | undefined>> = [];
+        emitter.on("devices", ({ devices }) => {
+            const current = devices.find((entry) => entry.deviceId === "AAAAA7");
+            snapshots.push([
+                current?.battery?.level,
+                current?.trackers[0]?.rssi,
+                current?.trackers[0]?.accelAccuracy,
+                current?.trackers[0]?.mag === undefined ? undefined : 1,
+            ]);
+        });
+
+        registry.setBattery("AAAAA7", {
+            deviceId: device.deviceId,
+            level: 80,
+            voltage: 4_100,
+            chargeStatus: "discharging",
+            timestamp: Date.now(),
+        });
+        registry.setRssi("AAAAA7:0", -64, -70);
+        registry.setAccelAccuracy("AAAAA7:0", 2);
+        registry.setMag("AAAAA7:0", "great");
+
+        assert.equal(snapshots.length, 4, "one devices event per mutation");
+        // each event carries the value that just changed, so a cached payload is never stale
+        assert.equal(snapshots[0]?.[0], 80);
+        assert.equal(snapshots[1]?.[1], -64);
+        assert.equal(snapshots[2]?.[2], 2);
+        assert.equal(snapshots[3]?.[3], 1);
+    });
+
+    it("does not re-send devices when a value did not change", () => {
+        const { emitter, registry } = create();
+        registry.register(registration({ connection: "ble" }));
+
+        const battery = {
+            deviceId: "AAAAA7",
+            level: 80,
+            voltage: 4_100,
+            chargeStatus: "discharging" as const,
+            timestamp: Date.now(),
+        };
+        registry.setBattery("AAAAA7", battery);
+
+        let count = 0;
+        emitter.on("devices", () => count++);
+
+        // only the timestamp differs: nothing a snapshot consumer renders changed
+        registry.setBattery("AAAAA7", { ...battery, timestamp: Date.now() + 1_000 });
+        registry.setRssi("AAAAA7:0", -64, -70);
+        registry.setRssi("AAAAA7:0", -64, -70);
+        registry.setAccelAccuracy("AAAAA7:0", 2);
+        registry.setAccelAccuracy("AAAAA7:0", 2);
+        registry.setMag("AAAAA7:0", "great");
+        registry.setMag("AAAAA7:0", "great");
+        registry.setTap("AAAAA7:0", 1);
+        registry.setTap("AAAAA7:0", 1);
+
+        assert.equal(count, 4, "only the first of each value pair emits");
+    });
+
+    it("does not re-send devices for an identical identity frame", () => {
+        const { emitter, registry } = create();
+        registry.register(registration());
+
+        let count = 0;
+        emitter.on("devices", () => count++);
+
+        for (let index = 0; index < 100; index++) registry.register(registration());
+
+        assert.equal(count, 0, "a repeated info frame changes nothing");
+    });
+
+    it("re-sends devices when an identity frame really changes a field", () => {
+        const { emitter, registry } = create();
+        registry.register(registration());
+
+        let count = 0;
+        emitter.on("devices", () => count++);
+
+        registry.register(registration({ version: "1.0.30" }));
+
+        assert.equal(count, 1);
+        assert.equal(registry.getDevice("AAAAA7")?.version, "1.0.30");
     });
 
     it("uses the configured BLE tracker timeout", () => {

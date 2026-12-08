@@ -152,15 +152,21 @@ export class DeviceRegistry {
                 }
             }
 
-            if (
+            const layoutChanged =
                 existing.trackers.length !== input.parts.length ||
-                existing.trackers.some((tracker, index) => tracker.bodyPart !== input.parts[index])
-            ) {
-                this.setTrackers(deviceId, input.parts);
-            }
+                existing.trackers.some((tracker, index) => tracker.bodyPart !== input.parts[index]);
+            const wiredModel = input.model === "wired" ? wiredModelFromFirmware(input.firmwareModel) : undefined;
+            const changed =
+                layoutChanged ||
+                existing.model !== input.model ||
+                existing.wiredModel !== wiredModel ||
+                existing.version !== (input.version || existing.version) ||
+                existing.comm !== input.comm ||
+                existing.commNext !== input.commNext;
+
+            if (layoutChanged) this.setTrackers(deviceId, input.parts);
 
             existing.model = input.model;
-            const wiredModel = input.model === "wired" ? wiredModelFromFirmware(input.firmwareModel) : undefined;
             if (wiredModel === undefined) delete existing.wiredModel;
             else existing.wiredModel = wiredModel;
             if (input.version) existing.version = input.version;
@@ -169,7 +175,7 @@ export class DeviceRegistry {
             if (input.commNext === undefined) delete existing.commNext;
             else existing.commNext = input.commNext;
             this.#emitInfo(input);
-            this.#emitDevices();
+            if (changed && !layoutChanged) this.#emitDevices();
             return existing;
         }
 
@@ -242,8 +248,19 @@ export class DeviceRegistry {
         const device = this.#devices.get(deviceId);
         if (!device) return;
 
+        const previous = device.battery;
+        if (
+            previous &&
+            previous.level === battery.level &&
+            previous.voltage === battery.voltage &&
+            previous.chargeStatus === battery.chargeStatus
+        ) {
+            return;
+        }
+
         device.battery = { ...battery };
         this.#emitter.emit("battery", { ...battery });
+        this.#emitDevices();
     }
 
     setSettings(deviceId: string, settings: TrackerSettings): void {
@@ -345,6 +362,7 @@ export class DeviceRegistry {
 
         state.snapshot.mag = status;
         this.#emitter.emit("mag", { trackerId: state.snapshot.trackerId, deviceId: state.snapshot.deviceId, status });
+        this.#emitDevices();
         return true;
     }
 
@@ -361,6 +379,7 @@ export class DeviceRegistry {
 
         state.snapshot.tap = count;
         this.#emitter.emit("tap", { trackerId: state.snapshot.trackerId, deviceId: state.snapshot.deviceId, count });
+        this.#emitDevices();
         return true;
     }
 
@@ -370,6 +389,7 @@ export class DeviceRegistry {
 
         state.snapshot.accelAccuracy = accuracy;
         this.#emitter.emit("accelAccuracy", { trackerId, deviceId: state.snapshot.deviceId, accuracy });
+        this.#emitDevices();
     }
 
     setRssi(trackerId: string, dongleRssi: number, sensorRssi?: number): void {
@@ -384,6 +404,7 @@ export class DeviceRegistry {
             rssi: dongleRssi,
             ...(sensorRssi === undefined ? {} : { sensorRssi }),
         });
+        this.#emitDevices();
     }
 
     markTrackerLost(trackerId: string, reason: DisconnectReason): boolean {

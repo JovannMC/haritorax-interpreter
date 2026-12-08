@@ -77,6 +77,30 @@ describe("connection contract", () => {
         assert.equal(connection.kind, "serial");
     });
 
+    it("returns live device views that skip the copy but must not be retained", async () => {
+        const connection = memoryConnection();
+        const app = createHaritoraX({ connections: [connection], logLevel: "silent" });
+        await app.discover();
+        await app.connect("COM4");
+        connection.emitFrame("COM4", 'i0:{"version":"1.0.22","model":"mc3s","serial no":"AAAAA7"}');
+
+        const view = app.getDeviceView("AAAAA7");
+        assert.ok(view);
+        // the view is the internal object, so it updates in place
+        assert.equal(app.getDevicesView()[0], view);
+        connection.emitFrame("COM4", 'v0:{"battery voltage":4100,"battery remaining":55,"charge status":"Discharging"}');
+        assert.equal(app.getDeviceView("AAAAA7")?.battery?.level, 55);
+
+        // the copy-returning getters stay defensive
+        const copy = app.getDevice("AAAAA7");
+        assert.ok(copy);
+        assert.notEqual(copy, view);
+        copy.trackers[0]!.bodyPart = "chest";
+        assert.notEqual(app.getDeviceView("AAAAA7")?.trackers[0]?.bodyPart, "chest");
+
+        assert.equal(app.getDeviceView("missing"), undefined);
+    });
+
     it("accepts no connections at all", () => {
         const app = createHaritoraX({ logLevel: "silent" });
         assert.deepEqual(app.getDevices(), []);

@@ -276,6 +276,14 @@ export class HaritoraX {
         return device ? copyDeviceSnapshot(device) : undefined;
     }
 
+    getDevicesView(): readonly DeviceSnapshot[] {
+        return this.#registry.listDevices();
+    }
+
+    getDeviceView(deviceId: string): DeviceSnapshot | undefined {
+        return this.#registry.getDevice(deviceId);
+    }
+
     getTrackers(): TrackerSnapshot[] {
         return this.#registry.listTrackers().map(copyTrackerSnapshot);
     }
