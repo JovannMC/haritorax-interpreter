@@ -65,19 +65,34 @@ export function parseBattery(payload: string): ParsedBattery | undefined {
     }
 }
 
+// gx dongle settings bitstring positions:
+//   0     mode (always "0")
+//   1     calibrationReseting
+//   2     calibrationMode
+//   3-4   attachPoint
+//   5     fpsMode: "0" = 50, anything else = 100
+//   6     sensorMode: "0" = 2, anything else = 1
+//   7     sensorOrderMode
+//   8     gyroRate
+//   9     noMag
+//   10    dcal bits: accel(1) + gyro(2) + mag(4), encoded as a hex digit
+//   11    magSt
+//   12    modeChange
+//   13    rangeSensorEnable / ankleMotionDetection: "0" = off, anything else = on
 export function decodeSettings(payload: string): TrackerSettings | undefined {
     if (payload.length < 14) return undefined;
 
     const fpsMode: FpsMode = payload.charAt(5) === "0" ? 50 : 100;
     const sensorMode: SensorMode = payload.charAt(6) === "0" ? 2 : 1;
-    const correctionBits = Number.parseInt(payload.charAt(10), 10);
-    const ankleMotionDetection = payload.charAt(13) !== "0";
+    const correctionHex = payload.charAt(10);
+    const correctionBits = Number.parseInt(correctionHex, 16);
 
-    if (Number.isNaN(correctionBits)) return undefined;
+    if (Number.isNaN(correctionBits) || correctionBits > 0b111) return undefined;
 
     const sensorAutoCorrection: SensorAutoCorrection[] = (["accel", "gyro", "mag"] as const).filter(
         (_, i) => correctionBits & (1 << i),
     );
+    const ankleMotionDetection = payload.charAt(13) !== "0";
 
     return { sensorMode, fpsMode, sensorAutoCorrection, ankleMotionDetection };
 }

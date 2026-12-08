@@ -278,6 +278,19 @@ describe("messages", () => {
     it("rejects a short settings string", () => {
         assert.equal(decodeSettings("0000"), undefined);
     });
+
+    it("decodes dcal as a three-bit hexadecimal field", () => {
+        assert.deepEqual(decodeSettings("00000000007000"), {
+            sensorMode: 2,
+            fpsMode: 50,
+            sensorAutoCorrection: ["accel", "gyro", "mag"],
+            ankleMotionDetection: false,
+        });
+
+        // dcal occupies three bits; reserved high bits must not be interpreted as valid settings.
+        assert.equal(decodeSettings("0000000000a000"), undefined);
+        assert.equal(decodeSettings("0000000000f000"), undefined);
+    });
 });
 
 describe("wired float frames", () => {

@@ -2,6 +2,7 @@ import { HaritoraXError } from "./lib/errors.js";
 import { Logger, type LogSink } from "./lib/logging.js";
 import { Emitter } from "./lib/emitter.js";
 import { copyDeviceSnapshot, copyTrackerSnapshot, DeviceRegistry } from "./core/device-registry.js";
+import { validateTrackerSettings } from "./core/validate.js";
 import { DongleController } from "./core/controller/dongle-controller.js";
 import { WiredController } from "./core/controller/wired-controller.js";
 import { BleController } from "./core/controller/ble-controller.js";
@@ -301,13 +302,15 @@ export class HaritoraX {
             if (!this.#open.has(current.endpointId))
                 throw new HaritoraXError("NOT_CONNECTED", `${current.endpointId} is not connected`);
 
-            if (current.connection === "ble") return this.#ble.setSettings(current.endpointId, settings);
-            if (current.model === "wired") await this.#wired.setSettings([current.endpointId], settings);
-            else await this.#dongle.setSettings(current.endpointId, current.slot, settings);
-            return {
-                applied: ["sensorMode", "fpsMode", "sensorAutoCorrection", "ankleMotionDetection"],
-                unsupported: [],
-            } satisfies SettingsApplyResult;
+            const validated = validateTrackerSettings(settings);
+
+            if (current.connection === "ble") return this.#ble.setSettings(current.endpointId, validated);
+            if (current.model === "wired") {
+                await this.#wired.setSettings([current.endpointId], validated);
+                return { applied: [], unsupported: [] };
+            }
+            await this.#dongle.setSettings(current.endpointId, current.slot, validated);
+            return { applied: [], unsupported: [] };
         });
     }
 

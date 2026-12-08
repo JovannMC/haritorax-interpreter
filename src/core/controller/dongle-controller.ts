@@ -45,6 +45,7 @@ const PAIRING_TIMEOUT_MS = 30_000;
 const BODY_PART_STEP_DELAY_MS = 200;
 const BODY_PART_TIMEOUT_MS = 2_000;
 const SETTINGS_READ_TIMEOUT_MS = 2_000;
+const SETTINGS_ECHO_MAX_AGE_MS = 30_000;
 const PING_INTERVAL_MS = 1_000;
 
 export interface DongleControllerOptions {
@@ -87,6 +88,8 @@ export class DongleController {
     readonly #bodyPartWaits = new Map<string, BodyPartWait>();
     // last `oN:` frame the dongle echoed per endpoint:slot, the base for settings writes
     readonly #settingsEchoes = new Map<string, string>();
+    // when each echoed frame was received, a write we make is not echoed, so the base can go stale
+    readonly #settingsEchoAt = new Map<string, number>();
     readonly #settingsReads = new Map<string, SettingsRead>();
     readonly #latencies = new Map<string, number>();
     readonly #pingSentAt = new Map<string, number>();
@@ -338,7 +341,9 @@ export class DongleController {
         const echo = await this.#requireEcho(endpointId, slot);
         const command = dongleSettingsCommand(slot, settings, undefined, undefined, echo);
         await this.#write(endpointId, command);
-        this.#settingsEchoes.set(endpointSlotKey(endpointId, slot), command.slice(command.indexOf(":") + 1));
+        const key = endpointSlotKey(endpointId, slot);
+        this.#settingsEchoes.set(key, command.slice(command.indexOf(":") + 1));
+        this.#settingsEchoAt.set(key, Date.now());
 
         const device = this.#registry.deviceAt(endpointId, slot);
         if (device) this.#registry.setSettings(device.deviceId, settings);
@@ -505,7 +510,10 @@ export class DongleController {
 
         const prefix = `${endpointId}:`;
         for (const key of [...this.#settingsEchoes.keys()]) {
-            if (key.startsWith(prefix)) this.#settingsEchoes.delete(key);
+            if (key.startsWith(prefix)) {
+                this.#settingsEchoes.delete(key);
+                this.#settingsEchoAt.delete(key);
+            }
         }
         for (const key of [...this.#identities.keys()]) {
             if (key.startsWith(prefix)) {
@@ -529,6 +537,7 @@ export class DongleController {
         this.#latencies.clear();
         this.#pingSentAt.clear();
         this.#settingsEchoes.clear();
+        this.#settingsEchoAt.clear();
         this.#pairings.cancelAll();
         this.#pairingSlots.clear();
         this.#dongleVersions.clear();
@@ -828,7 +837,18 @@ export class DongleController {
     }
 
     #echo(endpointId: string, slot: string): string | undefined {
-        return this.#settingsEchoes.get(endpointSlotKey(endpointId, slot));
+        const key = endpointSlotKey(endpointId, slot);
+        const echo = this.#settingsEchoes.get(key);
+        if (echo === undefined) return undefined;
+
+        const seenAt = this.#settingsEchoAt.get(key);
+        if (seenAt !== undefined && Date.now() - seenAt > SETTINGS_ECHO_MAX_AGE_MS) {
+            this.#settingsEchoes.delete(key);
+            this.#settingsEchoAt.delete(key);
+            return undefined;
+        }
+
+        return echo;
     }
 
     async #requireEcho(endpointId: string, slot: string): Promise<string> {
@@ -879,6 +899,7 @@ export class DongleController {
     #onSettingsEcho(key: string, payload: string): void {
         if (!/^[0-9a-f]{14}$/i.test(payload)) return;
         this.#settingsEchoes.set(key, payload);
+        this.#settingsEchoAt.set(key, Date.now());
         this.#settleSettingsRead(key, payload);
     }
 

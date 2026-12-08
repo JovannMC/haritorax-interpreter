@@ -489,6 +489,52 @@ describe("settings writing", () => {
         assert.equal((error as { code?: string }).code, "DEVICE_NOT_FOUND");
     });
 
+    it("does not claim per-field results for a dongle write", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(INFO);
+        serial.emitFrame(SETTINGS);
+
+        const result = await app.setSettings("AAAAA7", {
+            sensorMode: 1,
+            fpsMode: 100,
+            sensorAutoCorrection: ["accel"],
+            ankleMotionDetection: true,
+        });
+
+        // the write is one bitstring, so nothing can be reported as individually applied
+        assert.deepEqual(result, { applied: [], unsupported: [] });
+    });
+
+    it("rejects values the encoder would silently coerce", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame(INFO);
+        serial.emitFrame(SETTINGS);
+
+        const bad = [
+            { sensorMode: 3, fpsMode: 50 },
+            { sensorMode: 1, fpsMode: 75 },
+        ] as const;
+
+        for (const values of bad) {
+            const error = await app
+                .setSettings("AAAAA7", {
+                    sensorMode: values.sensorMode,
+                    fpsMode: values.fpsMode,
+                    sensorAutoCorrection: ["accel"],
+                    ankleMotionDetection: false,
+                } as TrackerSettings)
+                .catch((err: unknown) => err);
+
+            assert.equal((error as { code?: string }).code, "NOT_SUPPORTED");
+        }
+
+        // nothing was written for the rejected calls
+        assert.deepEqual(
+            serial.writes.filter((write) => write.startsWith("COM4:o0:")),
+            [],
+        );
+    });
+
     it("uses newly written settings for an immediate power-off command", async () => {
         const { app, serial } = await connected();
         serial.emitFrame(INFO_DUAL);
@@ -1367,6 +1413,48 @@ describe("settings echo", () => {
             serial.writes.filter((write) => write.startsWith("COM4:o1:")),
             [],
         );
+    });
+
+    it("re-reads a stale echo before a power-off instead of trusting it", async () => {
+        mock.timers.enable({ apis: ["Date"] });
+        try {
+            const { app, serial } = await connected();
+            serial.emitFrame(INFO_DUAL);
+            // the dongle echoes 100 fps + gyro; nothing is written after it, so this base goes stale
+            serial.emitFrame("o0:00000110107000");
+
+            mock.timers.tick(31_000);
+
+            const pending = app.powerOff("CCCCC3");
+            await flush();
+            // the stale base is dropped and the settings are requested again with a plain `o0:` read
+            assert.ok(serial.writes.includes("COM4:o0:"), `expected a settings re-read, got ${JSON.stringify(serial.writes)}`);
+
+            // answer the re-read, then let the held command finish
+            serial.emitFrame("o0:00000110107000");
+            mock.timers.tick(600);
+            await pending;
+        } finally {
+            mock.timers.reset();
+        }
+    });
+
+    it("uses a fresh echo without re-reading", async () => {
+        mock.timers.enable({ apis: ["Date"] });
+        try {
+            const { app, serial } = await connected();
+            serial.emitFrame(INFO_DUAL);
+            serial.emitFrame("o0:00000110107000");
+
+            const pending = app.powerOff("CCCCC3");
+            await flush();
+            assert.equal(serial.writes.includes("COM4:o0:"), false, "a fresh echo must not trigger a re-read");
+
+            mock.timers.tick(600);
+            await pending;
+        } finally {
+            mock.timers.reset();
+        }
     });
 });
 
