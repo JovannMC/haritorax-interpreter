@@ -1,6 +1,6 @@
 {
     "name": "haritorax-interpreter",
-    "version": "4.2.2",
+    "version": "4.2.3",
     "homepage": "https://github.com/JovannMC/haritorax-interpreter",
     "repository": {
         "type": "git",
@@ -103,12 +103,12 @@
         "@serialport/bindings-cpp": "^13.0.1",
         "@serialport/stream": "^13.0.0",
         "@stoprocent/noble": "^2.8.0",
-        "@types/node": "^26.6.6",
+        "@types/node": "^26.6.11",
         "dbus-next": "^0.10.2",
-        "eslint": "^10.14.0",
-        "prettier": "^3.10.1",
+        "eslint": "^10.16.0",
+        "prettier": "^3.10.2",
         "typescript": "^6.0.3",
-        "typescript-eslint": "^8.72.2"
+        "typescript-eslint": "^8.75.0"
     },
     "dependencies": {
         "base64-js": "^1.5.1"
