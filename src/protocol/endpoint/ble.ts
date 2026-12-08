@@ -1,4 +1,4 @@
-import { bodyPartOfTracker } from "./dongle.js";
+import { bodyPartOfTracker, roleFromBodyPart } from "./dongle.js";
 import { magStatusFromByte, readImuStatusWord } from "../codec/imu.js";
 import type {
     AccelAccuracy,
@@ -120,18 +120,29 @@ export interface BleImuSlice {
 // 16 bytes [IMU0 14][range 2]
 // 28 bytes [IMU0 14][IMU1 14]
 // 30 bytes [IMU0 14][range 2][IMU1 14]
-export function splitBleImu(data: Uint8Array): BleImuSlice[] {
+// deviceImuCount is from numberOfImu characteristic, if known, otherwise inferred from length
+export function splitBleImu(data: Uint8Array, bodyPart: BodyPart, deviceImuCount?: number): BleImuSlice[] {
     if (data.length < 14) return [];
 
     const hasRange = data.length === 16 || data.length === 30;
+    const imuCount = deviceImuCount ?? (data.length >= 28 ? 2 : 1);
     const range = hasRange ? bleUint16(data, 14) : undefined;
     const slices: BleImuSlice[] = [
-        { payload: data.slice(0, 14), index: 0, role: "ankle", ...(range === undefined ? {} : { range }) },
+        {
+            payload: data.slice(0, 14),
+            index: 0,
+            role: roleFromBodyPart(bodyPart, 0, imuCount),
+            ...(range === undefined ? {} : { range }),
+        },
     ];
 
     const secondOffset = hasRange ? 16 : 14;
     if (data.length >= secondOffset + 14) {
-        slices.push({ payload: data.slice(secondOffset, secondOffset + 14), index: 1, role: "knee" });
+        slices.push({
+            payload: data.slice(secondOffset, secondOffset + 14),
+            index: 1,
+            role: roleFromBodyPart(bodyPart, 1, imuCount),
+        });
     }
 
     return slices;
@@ -208,33 +219,35 @@ export interface BleSensor2Frame {
 }
 
 // see splitBleImu, but sensor2 frames have a status word at bytes 14-15
-export function splitBleSensor2(data: Uint8Array): BleSensor2Slice[] {
-    return splitBleSensor2Frames(data).map(({ offset, ...slice }) => ({
+export function splitBleSensor2(data: Uint8Array, bodyPart: BodyPart, deviceImuCount?: number): BleSensor2Slice[] {
+    return splitBleSensor2Frames(data, bodyPart, deviceImuCount).map(({ offset, ...slice }) => ({
         ...slice,
         payload: data.slice(offset, offset + 14),
     }));
 }
 
 // internal consumers can decode directly from the notification buffer using these offsets
-export function splitBleSensor2Frames(data: Uint8Array): BleSensor2Frame[] {
+export function splitBleSensor2Frames(data: Uint8Array, bodyPart: BodyPart, deviceImuCount?: number): BleSensor2Frame[] {
     const status = readImuStatusWord(data);
     if (status === undefined) return [];
 
-    const range = bleUint16(data, 16);
+    const hasRange = data.length === 18 || data.length === 32;
+    const imuCount = deviceImuCount ?? (data.length >= 30 ? 2 : 1);
+    const range = hasRange ? bleUint16(data, 16) : undefined;
     switch (data.length) {
         case 16:
-            return [{ offset: 0, status, index: 0, role: "ankle" }];
+            return [{ offset: 0, status, index: 0, role: roleFromBodyPart(bodyPart, 0, imuCount) }];
         case 18:
-            return [{ offset: 0, status, index: 0, role: "ankle", range }];
+            return [{ offset: 0, status, index: 0, role: roleFromBodyPart(bodyPart, 0, imuCount), range }];
         case 30:
             return [
-                { offset: 0, status, index: 0, role: "ankle" },
-                { offset: 16, status, index: 1, role: "knee" },
+                { offset: 0, status, index: 0, role: roleFromBodyPart(bodyPart, 0, imuCount) },
+                { offset: 16, status, index: 1, role: roleFromBodyPart(bodyPart, 1, imuCount) },
             ];
         case 32:
             return [
-                { offset: 0, status, index: 0, role: "ankle", range },
-                { offset: 18, status, index: 1, role: "knee" },
+                { offset: 0, status, index: 0, role: roleFromBodyPart(bodyPart, 0, imuCount), range },
+                { offset: 18, status, index: 1, role: roleFromBodyPart(bodyPart, 1, imuCount) },
             ];
         default:
             return [];

@@ -527,19 +527,24 @@ describe("protocol dispatch", () => {
         assert.equal(samples.length, 1);
         assert.equal(samples[0]?.trackerId, "AAAAA7:0");
         assert.equal(samples[0]?.deviceId, "AAAAA7");
-        assert.equal(samples[0]?.role, "ankle");
+        // without o: framing, bodyPart is "unassigned" -> role is "single"
+        assert.equal(samples[0]?.role, "single");
         // the first quaternion component of the frame is 1344, sent as Q14
         assert.ok(Math.abs((samples[0]?.rotation.x ?? 0) - 1344 / 16384) < 1e-12);
         assert.deepEqual(mags, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", status: "okay" }]);
     });
 
-    it("splits a leg combo into ankle and knee samples", async () => {
+    it("derives ankle/knee roles when o: body-part frames are present", async () => {
         const { app, serial } = await connected();
 
-        serial.emitFrame("COM4", 'i0:{"version":"0.0.1","model":"mc3s","imu_num":2,"serial no":"AAAAA7"}');
+        serial.emitFrame("COM4", 'i0:{"version":"1.0.5","model":"mc4b","imu_num":2,"serial no":"CCCCC3"}');
+        // o:3040 binds channel 4, slot 0 -> "leftAnkle" (tracker id "3")
+        serial.emitFrame("COM4", "o:3040");
+        // simulate the dongle identifying this slot as leftAnkle (tracker id "3")
+        serial.emitFrame("COM4", "r0:30403000300000");
 
-        const leg = decodeBase64("QAV1/Is6EBngAaf/bAkCAA==");
         const combo = new Uint8Array(30);
+        const leg = decodeBase64("QAV1/Is6EBngAaf/bAkCAA==");
         combo.set(leg.slice(0, 14), 0);
         combo[14] = 3; // leg mag
         combo[15] = 1; // thigh mag
@@ -550,15 +555,16 @@ describe("protocol dispatch", () => {
 
         serial.emitFrame("COM4", `x0:${encodeBase64(combo)}`);
 
+        // bodyPart is "leftAnkle" -> index 0 is "ankle", index 1 is "knee"
         assert.deepEqual(
             samples.map((sample) => sample.role),
             ["ankle", "knee"],
         );
         assert.deepEqual(
             samples.map((sample) => sample.trackerId),
-            ["AAAAA7:0", "AAAAA7:1"],
+            ["CCCCC3:0", "CCCCC3:1"],
         );
-        assert.equal(samples[0]?.bodyPart, "unassigned");
+        assert.equal(samples[0]?.bodyPart, "leftAnkle");
     });
 
     it("updates battery and settings", async () => {

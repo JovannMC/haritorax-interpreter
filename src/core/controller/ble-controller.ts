@@ -591,7 +591,8 @@ export class BleController implements ProtocolHandler {
 
     // IMU data, mag status, taps, ToF range
     #onSensor2(state: BleState, data: Uint8Array): void {
-        const slices = splitBleSensor2Frames(data);
+        const bodyPart = state.bodyPart ?? "unassigned";
+        const slices = splitBleSensor2Frames(data, bodyPart, state.imuCount);
         if (slices.length === 0) throw new HaritoraXError("DECODE_FAILED", `Invalid BLE sensor frame on ${state.endpointId}`);
         const now = Date.now();
         const previousAt = state.sensor2LastSeen;
@@ -622,7 +623,8 @@ export class BleController implements ProtocolHandler {
 
     // only IMU data and ToF range
     #onSensor(state: BleState, data: Uint8Array): void {
-        const slices = splitBleImu(data);
+        const bodyPart = state.bodyPart ?? "unassigned";
+        const slices = splitBleImu(data, bodyPart, state.imuCount);
         if (slices.length === 0) throw new HaritoraXError("DECODE_FAILED", `Invalid BLE sensor frame on ${state.endpointId}`);
 
         const device = this.#ensureDevice(state, true);

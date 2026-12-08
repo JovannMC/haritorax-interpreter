@@ -913,14 +913,18 @@ export class DongleController {
     #onImu(endpointId: string, slot: string, payload: string): void {
         const input = this.#registry.registrationAt(endpointId, slot);
         if (!input) return; // drop packet if device is unidentified still
-        const slices = splitDongleImuBytes(decodeBase64(payload), input.parts.length);
+
+        const identity = this.#identities.get(endpointSlotKey(endpointId, slot));
+        const resolvedBodyPart = (identity?.bodyPart ?? input.parts[0]) as BodyPart;
+        const imuCount = input.parts.length;
+        const slices = splitDongleImuBytes(decodeBase64(payload), resolvedBodyPart, imuCount);
         if (slices.length === 0) throw new HaritoraXError("DECODE_FAILED", "Invalid tracker IMU frame");
+
         let device = this.#registry.deviceForRegistration(input);
         if (!device) {
-            const identity = this.#identities.get(endpointSlotKey(endpointId, slot));
             device = this.#registry.register({
                 ...input,
-                parts: identity ? bodyPartsFor(identity.bodyPart, input.parts.length) : input.parts,
+                parts: identity ? bodyPartsFor(identity.bodyPart, imuCount) : input.parts,
             });
         }
 

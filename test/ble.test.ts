@@ -143,14 +143,27 @@ interface FakeDevice {
 
 const HX2_DEVICE: FakeDevice = { localName: "HaritoraX2-BBBBB0", serial: "BBBBB0", model: "MC4B", version: "1.0.30" };
 
+// Same as HX2 but with dual IMU and leftAnkle body-part (byte 3) for role-testing
+const ANKLE_X2_DEVICE: FakeDevice & { bodyPartByte?: number; imuCountByte?: number } = {
+    localName: "HaritoraX2-ANKLE1",
+    serial: "ANKLE1",
+    model: "MC4B",
+    version: "1.0.30",
+    bodyPartByte: 3, // leftAnkle
+    imuCountByte: 2,
+};
+
 function identityFrames(device: FakeDevice): Array<[BleCharacteristic, Uint8Array]> {
+    const bodyPartByte = (device as any).bodyPartByte ?? 7; // leftElbow default
+    const imuCountByte = (device as any).imuCountByte ?? 1;
+
     return [
         ["serial-number", bytes(device.serial)],
         // v3 used the software revision (2a28) as the tracker version
         ["software-revision", bytes(device.version)],
-        ["number-of-imu", byte(1)],
+        ["number-of-imu", byte(imuCountByte)],
         ["model-number", bytes(device.model)],
-        ["body-part", byte(7)],
+        ["body-part", byte(bodyPartByte)],
         ["magnetometer", byte(2)],
         ["sensor-mode", byte(8)],
         ["fps", byte(2)],
@@ -206,15 +219,15 @@ describe("BLE protocol", () => {
         assert.equal(bleCharacteristicFromUuid("00002a99-0000-1000-8000-00805f9b34fb"), undefined);
     });
 
-    it("slices single and dual IMU payloads like v3", () => {
-        assert.equal(splitBleImu(SINGLE_IMU).length, 1);
+    it("slices single and dual IMU payloads by bodyPart", () => {
+        assert.equal(splitBleImu(SINGLE_IMU, "unassigned").length, 1);
         assert.deepEqual(
-            splitBleImu(SINGLE_IMU).map((slice) => slice.role),
-            ["ankle"],
+            splitBleImu(SINGLE_IMU, "unassigned").map((slice) => slice.role),
+            ["single"],
         );
 
         // two-IMU sensor frames are 28 bytes: [IMU0 14][IMU1 14], verified on hardware
-        const slices28 = splitBleImu(SENSOR_2IMU.slice(0, 28));
+        const slices28 = splitBleImu(SENSOR_2IMU.slice(0, 28), "leftAnkle");
         assert.equal(slices28.length, 2);
         assert.equal(slices28[0]?.payload.length, 14);
         assert.equal(slices28[1]?.payload.length, 14);
@@ -223,14 +236,32 @@ describe("BLE protocol", () => {
         assert.equal(slices28[0]?.range, undefined);
     });
 
+    it("keeps the device's IMU count for role derivation on partial frames", () => {
+        // a two-IMU leftAnkle tracker can send a single-IMU frame while the second IMU is silent;
+        // the role must still come from the device's IMU count, not the frame length
+        assert.deepEqual(
+            splitBleImu(SINGLE_IMU, "leftAnkle", 2).map((slice) => slice.role),
+            ["ankle"],
+        );
+        assert.deepEqual(
+            splitBleSensor2(SENSOR2_2IMU.slice(0, 16), "leftAnkle", 2).map((slice) => slice.role),
+            ["ankle"],
+        );
+        // a one-IMU tracker is "single" even for an ankle body part
+        assert.deepEqual(
+            splitBleImu(SINGLE_IMU, "leftAnkle", 1).map((slice) => slice.role),
+            ["single"],
+        );
+    });
+
     it("finds the range bytes in sensor frames", () => {
         // with ankle motion detection the range sits between the IMUs: [IMU0 14][range 2] and [IMU0 14][range 2][IMU1 14]
         const single = new Uint8Array(16);
         single.set(SINGLE_IMU, 0);
         single.set([0xbc, 0x02], 14);
 
-        const [only] = splitBleImu(single);
-        assert.equal(splitBleImu(single).length, 1);
+        const [only] = splitBleImu(single, "unassigned");
+        assert.equal(splitBleImu(single, "unassigned").length, 1);
         assert.equal(only?.payload.length, 14);
         assert.equal(only?.range, 700);
 
@@ -239,17 +270,17 @@ describe("BLE protocol", () => {
         dual.set([0xbc, 0x02], 14);
         dual.set(SENSOR_2IMU.slice(14, 28), 16);
 
-        const slices = splitBleImu(dual);
+        const slices = splitBleImu(dual, "unassigned");
         assert.equal(slices.length, 2);
         assert.equal(slices[0]?.range, 700);
         assert.deepEqual(slices[1]?.payload, SENSOR_2IMU.slice(14, 28));
         assert.equal(slices[1]?.range, undefined);
 
-        assert.deepEqual(splitBleImu(new Uint8Array(13)), []);
+        assert.deepEqual(splitBleImu(new Uint8Array(13), "unassigned"), []);
     });
 
     it("slices sensor2 frames by length and reads status and range", () => {
-        const one = splitBleSensor2(SENSOR2_2IMU.slice(0, 16));
+        const one = splitBleSensor2(SENSOR2_2IMU.slice(0, 16), "unassigned");
         assert.equal(one.length, 1);
         assert.equal(one[0]?.index, 0);
         assert.equal(one[0]?.status, 0x0102);
@@ -258,9 +289,9 @@ describe("BLE protocol", () => {
         const ranged = new Uint8Array(18);
         ranged.set(SENSOR2_2IMU.slice(0, 16), 0);
         ranged.set([0x2a, 0x00], 16);
-        assert.equal(splitBleSensor2(ranged)[0]?.range, 42);
+        assert.equal(splitBleSensor2(ranged, "unassigned")[0]?.range, 42);
 
-        const two = splitBleSensor2(SENSOR2_2IMU);
+        const two = splitBleSensor2(SENSOR2_2IMU, "leftAnkle");
         assert.equal(two.length, 2);
         assert.equal(two[0]?.status, 0x0102);
         assert.equal(two[1]?.index, 1);
@@ -268,12 +299,12 @@ describe("BLE protocol", () => {
         assert.deepEqual(two[1]?.payload, SENSOR_2IMU.slice(14, 28));
         assert.notEqual(two[0]?.payload.buffer, SENSOR2_2IMU.buffer, "the public helper returns owned copies");
 
-        const frames = splitBleSensor2Frames(SENSOR2_2IMU);
+        const frames = splitBleSensor2Frames(SENSOR2_2IMU, "chest");
         assert.deepEqual(
             frames.map(({ offset, status, index, role }) => ({ offset, status, index, role })),
             [
-                { offset: 0, status: 0x0102, index: 0, role: "ankle" },
-                { offset: 16, status: 0x0102, index: 1, role: "knee" },
+                { offset: 0, status: 0x0102, index: 0, role: "single" },
+                { offset: 16, status: 0x0102, index: 1, role: "single" },
             ],
         );
 
@@ -284,19 +315,19 @@ describe("BLE protocol", () => {
         dualRanged.set([0xbc, 0x02], 16);
         dualRanged.set(SENSOR_2IMU.slice(14, 28), 18);
 
-        const dual = splitBleSensor2(dualRanged);
+        const dual = splitBleSensor2(dualRanged, "hip");
         assert.equal(dual.length, 2);
         assert.equal(dual[0]?.range, 700);
         assert.deepEqual(dual[1]?.payload, SENSOR_2IMU.slice(14, 28));
         assert.deepEqual(
-            splitBleSensor2Frames(dualRanged).map(({ offset, range }) => ({ offset, range })),
+            splitBleSensor2Frames(dualRanged, "hip").map(({ offset, range }) => ({ offset, range })),
             [
                 { offset: 0, range: 700 },
                 { offset: 18, range: undefined },
             ],
         );
 
-        assert.deepEqual(splitBleSensor2(new Uint8Array(20)), []);
+        assert.deepEqual(splitBleSensor2(new Uint8Array(20), "unassigned"), []);
     });
 
     it("maps settings values and body part assignments", () => {
@@ -458,7 +489,7 @@ describe("BLE device", () => {
     });
 
     it("uses sensor2 as the IMU source for two IMUs", async () => {
-        const { app, backend } = await connected();
+        const { app, backend } = await connected(ANKLE_X2_DEVICE);
 
         const samples: Array<{ trackerId: string; role: string }> = [];
         app.on("imu", (sample) => samples.push({ trackerId: sample.trackerId, role: sample.role }));
@@ -471,12 +502,12 @@ describe("BLE device", () => {
         assert.deepEqual(
             samples.map((sample) => [sample.trackerId, sample.role]),
             [
-                ["BBBBB0:0", "ankle"],
-                ["BBBBB0:1", "knee"],
+                ["ANKLE1:0", "ankle"],
+                ["ANKLE1:1", "knee"],
             ],
         );
         assert.deepEqual(taps, [0, 0]);
-        assert.equal(app.getTracker("BBBBB0:1")?.mag, "bad");
+        assert.equal(app.getTracker("ANKLE1:1")?.mag, "bad");
     });
 
     it("keeps both combo IMUs alive when sensor2 is advertised but never streams", async () => {

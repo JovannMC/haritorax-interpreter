@@ -116,14 +116,14 @@ export interface DongleImuBytesSlice {
 //  18 bytes: [IMU0 14][status 2][range 2]
 //  30 bytes: [IMU0 14][status 2][IMU1 14]
 //  32 bytes: [IMU0 14][status 2][range 2][IMU1 14]
-export function splitDongleImu(payload: string, trackerCount: number): DongleImuSlice[] {
-    return splitDongleImuBytes(decodeBase64(payload), trackerCount).map((slice) => ({
+export function splitDongleImu(payload: string, bodyPart: BodyPart, trackerCount: number): DongleImuSlice[] {
+    return splitDongleImuBytes(decodeBase64(payload), bodyPart, trackerCount).map((slice) => ({
         ...slice,
         payload: encodeBase64(slice.payload),
     }));
 }
 
-export function splitDongleImuBytes(bytes: Uint8Array, trackerCount: number): DongleImuBytesSlice[] {
+export function splitDongleImuBytes(bytes: Uint8Array, bodyPart: BodyPart, trackerCount: number): DongleImuBytesSlice[] {
     if (bytes.length < 14) return [];
 
     const status = readImuStatusWord(bytes);
@@ -133,7 +133,7 @@ export function splitDongleImuBytes(bytes: Uint8Array, trackerCount: number): Do
     const slices: DongleImuBytesSlice[] = [
         {
             payload: bytes.slice(0, 14),
-            role: "ankle",
+            role: roleFromBodyPart(bodyPart, 0, trackerCount),
             index: 0,
             ...(status === undefined ? {} : { status }),
             ...(range === undefined ? {} : { range }),
@@ -144,7 +144,7 @@ export function splitDongleImuBytes(bytes: Uint8Array, trackerCount: number): Do
     if (trackerCount >= 2 && bytes.length >= secondOffset + 14) {
         slices.push({
             payload: bytes.slice(secondOffset, secondOffset + 14),
-            role: "knee",
+            role: roleFromBodyPart(bodyPart, 1, trackerCount),
             index: 1,
             ...(status === undefined ? {} : { status }),
         });
@@ -187,6 +187,13 @@ export function bodyPartsFor(bodyPart: BodyPart, imuCount: number): BodyPart[] {
     }
 
     return parts;
+}
+
+export function roleFromBodyPart(bodyPart: BodyPart, index: number, imuCount: number): ImuRole {
+    if (imuCount < 2 || bodyPart === "unassigned") return "single";
+
+    const isAnkle = bodyPart === "leftAnkle" || bodyPart === "rightAnkle";
+    return isAnkle ? (index === 0 ? "ankle" : "knee") : "single";
 }
 
 export function setChannelCommand(channel: number): string {

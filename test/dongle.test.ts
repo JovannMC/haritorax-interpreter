@@ -199,16 +199,16 @@ describe("dongle protocol", () => {
         const thigh = leg.map((byte) => byte ^ 0x55);
 
         // 16 bytes: [IMU0 14][status 2], the slice is the 14 bytes of IMU data
-        const [only] = splitDongleImu(single, 1);
+        const [only] = splitDongleImu(single, "unassigned", 1);
         assert.deepEqual(decodeBase64(only?.payload ?? ""), leg);
-        assert.deepEqual({ ...only, payload: "" }, { payload: "", role: "ankle", index: 0, status: 0x0002 });
+        assert.deepEqual({ ...only, payload: "" }, { payload: "", role: "single", index: 0, status: 0x0002 });
 
         // 18 bytes: [IMU0 14][status 2][range 2]
         const withRange = new Uint8Array(18);
         withRange.set(leg, 0);
         withRange.set([3, 1], 14);
         withRange.set([0xbc, 0x02], 16);
-        const [ranged] = splitDongleImu(encodeBase64(withRange), 1);
+        const [ranged] = splitDongleImu(encodeBase64(withRange), "unassigned", 1);
         assert.equal(ranged?.range, 700);
         assert.equal(ranged?.status, 0x0103);
 
@@ -220,9 +220,9 @@ describe("dongle protocol", () => {
         const payload = encodeBase64(combo);
 
         // a one-tracker device only gets its first IMU
-        assert.equal(splitDongleImu(payload, 1).length, 1);
+        assert.equal(splitDongleImu(payload, "unassigned", 1).length, 1);
 
-        const slices = splitDongleImu(payload, 2);
+        const slices = splitDongleImu(payload, "leftAnkle", 2);
         assert.equal(slices.length, 2);
         assert.deepEqual(
             slices.map((slice) => slice.role),
@@ -248,17 +248,55 @@ describe("dongle protocol", () => {
         comboRange.set([0xbc, 0x02], 16);
         comboRange.set(thigh, 18);
 
-        const rangedSlices = splitDongleImu(encodeBase64(comboRange), 2);
+        const rangedSlices = splitDongleImu(encodeBase64(comboRange), "leftAnkle", 2);
         assert.equal(rangedSlices.length, 2);
         assert.equal(rangedSlices[0]?.range, 700);
         assert.equal(rangedSlices[1]?.range, undefined);
         assert.deepEqual(decodeBase64(rangedSlices[1]?.payload ?? ""), thigh);
         assert.deepEqual(
-            splitDongleImuBytes(comboRange, 2).map((slice) => ({ ...slice, payload: encodeBase64(slice.payload) })),
+            splitDongleImuBytes(comboRange, "leftAnkle", 2).map((slice) => ({ ...slice, payload: encodeBase64(slice.payload) })),
             rangedSlices,
         );
 
-        assert.deepEqual(splitDongleImu(encodeBase64(new Uint8Array(10)), 1), []);
+        assert.deepEqual(splitDongleImu(encodeBase64(new Uint8Array(10)), "unassigned", 1), []);
+    });
+
+    it("derives ankle + knee roles for leftAnkle devices", () => {
+        const legData = new Uint8Array(14);
+        const thighData = new Uint8Array(14);
+        const combo = new Uint8Array(30);
+        combo.set(legData, 0);
+        combo.set([3, 1], 14);
+        combo.set(thighData, 16);
+
+        const slices = splitDongleImu(encodeBase64(combo), "leftAnkle", 2);
+        assert.equal(slices.length, 2);
+        assert.deepEqual(
+            slices.map((slice) => slice.role),
+            ["ankle", "knee"],
+        );
+    });
+
+    it("derives single roles for non-ankle bodies", () => {
+        const legData = new Uint8Array(14);
+        const thighData = new Uint8Array(14);
+        const combo = new Uint8Array(30);
+        combo.set(legData, 0);
+        combo.set([3, 1], 14);
+        combo.set(thighData, 16);
+
+        const chestSlices = splitDongleImu(encodeBase64(combo), "chest", 2);
+        assert.equal(chestSlices.length, 2);
+        assert.deepEqual(
+            chestSlices.map((slice) => slice.role),
+            ["single", "single"],
+        );
+
+        const hipSlices = splitDongleImu(encodeBase64(combo), "hip", 2);
+        assert.deepEqual(
+            hipSlices.map((slice) => slice.role),
+            ["single", "single"],
+        );
     });
 
     it("maps tracker ids to body parts", () => {
