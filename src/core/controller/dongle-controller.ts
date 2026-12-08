@@ -14,6 +14,7 @@ import {
     dongleSettingsCommand,
     isButtonDebounced,
     isDongleSlot,
+    type DongleSlot,
     isRssiLost,
     isSlotUnpaired,
     isValidChannel,
@@ -82,7 +83,7 @@ export class DongleController {
     readonly #pairings = new PairingTracker();
     readonly #dongleVersions = new Map<string, string>();
     // endpoints that are in pairing mode
-    readonly #pairingSlots = new Map<string, { slot: "0" | "1"; armed: boolean; wasUnpaired: boolean }>();
+    readonly #pairingSlots = new Map<string, { slot: DongleSlot; armed: boolean; wasUnpaired: boolean }>();
     // last `r:` register per endpoint
     readonly #registers = new Map<string, DongleRegister>();
     readonly #bodyPartWaits = new Map<string, BodyPartWait>();
@@ -617,7 +618,7 @@ export class DongleController {
      * internals
      */
 
-    #pairingSlot(endpointId: string, slot: string | number): { portId: "0" | "1"; channel: number } {
+    #pairingSlot(endpointId: string, slot: string | number): { portId: DongleSlot; channel: number } {
         const portId = String(slot);
         if (!isDongleSlot(portId)) {
             throw new HaritoraXError("NOT_SUPPORTED", `Dongle slot must be 0 or 1, got "${portId}"`);
@@ -846,7 +847,7 @@ export class DongleController {
         }
     }
 
-    #isUnpaired(endpointId: string, slot: "0" | "1"): boolean {
+    #isUnpaired(endpointId: string, slot: DongleSlot): boolean {
         const register = this.#registers.get(endpointId);
         return register !== undefined && isSlotUnpaired(register, slot);
     }

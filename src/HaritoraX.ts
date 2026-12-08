@@ -27,6 +27,7 @@ import type {
     Unsubscribe,
     HaritoraXErrorEvent,
 } from "./types.js";
+import { DongleSlot } from "./index.js";
 
 export class HaritoraX {
     readonly #emitter = new Emitter();
@@ -340,11 +341,11 @@ export class HaritoraX {
         return this.#withEndpointOperation(endpointId, () => this.#dongle.setChannel(endpointId, channel));
     }
 
-    pair(endpointId: string, slot: string | number): Promise<void> {
+    pair(endpointId: string, slot: DongleSlot | number): Promise<void> {
         return this.#withEndpointOperation(endpointId, () => this.#dongle.pair(endpointId, slot));
     }
 
-    unpair(endpointId: string, slot: string | number): Promise<void> {
+    unpair(endpointId: string, slot: DongleSlot | number): Promise<void> {
         return this.#withEndpointOperation(endpointId, () => this.#dongle.unpair(endpointId, slot));
     }
 

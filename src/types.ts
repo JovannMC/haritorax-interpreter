@@ -1,6 +1,17 @@
 export type TrackerModel = "wireless" | "x2" | "wired";
 export type WiredTrackerModel = "1.0" | "1.1" | "1.1b";
 
+export const MODEL_DISPLAY_NAME: Readonly<Record<TrackerModel, string>> = Object.freeze({
+    x2: "HaritoraX 2",
+    wireless: "HaritoraX Wireless",
+    wired: "HaritoraX Wired",
+});
+
+export function displayModelName(device: Pick<DeviceSnapshot, "model" | "wiredModel">): string {
+    const base = MODEL_DISPLAY_NAME[device.model];
+    return device.model === "wired" && device.wiredModel ? `${base} ${device.wiredModel}` : base;
+}
+
 export type BodyPart =
     | "chest"
     | "hip"

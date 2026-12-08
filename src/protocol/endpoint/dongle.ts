@@ -20,8 +20,12 @@ const TRACKER_PARTS: Readonly<Record<string, BodyPart>> = Object.freeze({
     f: "rightHand",
 });
 
-export function isDongleSlot(slot: string): slot is "0" | "1" {
-    return slot === "0" || slot === "1";
+export type DongleSlot = "0" | "1";
+
+export const DONGLE_SLOTS: readonly DongleSlot[] = Object.freeze(["0", "1"]);
+
+export function isDongleSlot(slot: string): slot is DongleSlot {
+    return (DONGLE_SLOTS as readonly string[]).includes(slot);
 }
 
 // 1-10 are valid channels, 10 being "a" (hex)
@@ -62,12 +66,12 @@ export function parseDongleRegister(payload: string): DongleRegister | undefined
 
 // the dongle stays in pairing mode until the host leaves it, and sets the slot's bit once a tracker has been bound to it
 // ordering a pairing reset for the slot clears the bit first, so a set bit after that means a new pairing
-export function isSlotPaired(register: DongleRegister, slot: "0" | "1"): boolean {
+export function isSlotPaired(register: DongleRegister, slot: DongleSlot): boolean {
     return (register.paired & (1 << Number(slot))) !== 0;
 }
 
 // the "unpaired" mask marks slots with no stored tracker ID, the "paired" mask is only pairings since boot so it can't show the current state
-export function isSlotUnpaired(register: DongleRegister, slot: "0" | "1"): boolean {
+export function isSlotUnpaired(register: DongleRegister, slot: DongleSlot): boolean {
     return (register.unpaired & (1 << Number(slot))) !== 0;
 }
 
@@ -202,7 +206,7 @@ export function setChannelCommand(channel: number): string {
 
 // sending "o:1140" then "o:1040"
 // start pairing to channel 4, slot 0
-export function pairCommands(channel: number, slot: "0" | "1"): readonly string[] {
+export function pairCommands(channel: number, slot: DongleSlot): readonly string[] {
     if (slot === "0") return Object.freeze([`o:11${channel.toString(16)}0`, `o:10${channel.toString(16)}0`]);
 
     return Object.freeze([`o:22${channel.toString(16)}0`, `o:20${channel.toString(16)}0`]);
@@ -210,7 +214,7 @@ export function pairCommands(channel: number, slot: "0" | "1"): readonly string[
 
 // sending "o:3041" then "o:3040"
 // unpairing slot 0 on channel 4 (slot 1 uses "o:3042")
-export function unpairCommands(channel: number, slot: "0" | "1"): readonly string[] {
+export function unpairCommands(channel: number, slot: DongleSlot): readonly string[] {
     if (slot === "0") return Object.freeze([`o:30${channel.toString(16)}1`, setChannelCommand(channel)]);
 
     return Object.freeze([`o:30${channel.toString(16)}2`, setChannelCommand(channel)]);
