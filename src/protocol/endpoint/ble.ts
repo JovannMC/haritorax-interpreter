@@ -83,6 +83,7 @@ export function bleCharacteristicFromUuid(uuid: string): BleCharacteristic | und
 export interface BleDeviceName {
     model: TrackerModel;
     localName: string;
+    serial: string;
 }
 
 const BLE_NAME_PREFIXES: ReadonlyArray<{ prefix: string; model: TrackerModel }> = Object.freeze([
@@ -101,7 +102,7 @@ export function parseBleDeviceName(localName: string | undefined): BleDeviceName
         if (!lower.startsWith(prefix)) continue;
 
         const serial = localName.slice(prefix.length).trim();
-        return serial ? { model, localName } : undefined;
+        return serial ? { model, localName, serial } : undefined;
     }
 
     return undefined;

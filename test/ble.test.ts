@@ -199,10 +199,12 @@ describe("BLE protocol", () => {
         assert.deepEqual(parseBleDeviceName("HaritoraX2-BBBBB0"), {
             model: "x2",
             localName: "HaritoraX2-BBBBB0",
+            serial: "BBBBB0",
         });
         assert.deepEqual(parseBleDeviceName("haritoraxw-ABC123"), {
             model: "wireless",
             localName: "haritoraxw-ABC123",
+            serial: "ABC123",
         });
         assert.equal(parseBleDeviceName("JBL Flip 4"), undefined);
         assert.equal(parseBleDeviceName("HaritoraX2-"), undefined);
@@ -361,6 +363,7 @@ describe("BLE device", () => {
         );
         assert.equal(found[0]?.rssi, -52);
         assert.equal(found[0]?.displayName, "HaritoraX2-BBBBB0");
+        assert.equal(found[0]?.serial, "BBBBB0");
     });
 
     it("returns detached discovery descriptors", async () => {
@@ -1160,6 +1163,7 @@ describe("wired tracker over BLE", () => {
         assert.deepEqual(parseBleDeviceName("HaritoraX1.1B-0000021"), {
             model: "wired",
             localName: "HaritoraX1.1B-0000021",
+            serial: "0000021",
         });
         assert.equal(parseBleDeviceName("HaritoraX1.1-0000003")?.model, "wired");
         assert.equal(parseBleDeviceName("HaritoraX-0000001")?.model, "wired");

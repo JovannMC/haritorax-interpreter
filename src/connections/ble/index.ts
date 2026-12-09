@@ -84,6 +84,7 @@ export class BleConnection implements Connection {
                     connection: this.kind,
                     displayName: device.localName,
                     model: device.model,
+                    serial: device.serial,
                     ...(peripheral.rssi === undefined ? {} : { rssi: peripheral.rssi }),
                 },
             ];

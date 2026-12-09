@@ -116,6 +116,8 @@ export interface EndpointDescriptor {
     connection: ConnectionKind;
     displayName: string;
     model?: TrackerModel;
+    // only on BLE endpoints
+    serial?: string;
     rssi?: number;
     dongle?: "GX6" | "GX2";
     channel?: number;
