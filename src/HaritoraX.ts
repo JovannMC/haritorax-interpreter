@@ -40,6 +40,7 @@ export class HaritoraX {
     readonly #handlers = new Map<string, ProtocolHandler>();
 
     #endpoints: EndpointDescriptor[] = [];
+    #endpointsViewCache: readonly Readonly<EndpointDescriptor>[] | undefined;
     readonly #endpointOwners = new Map<string, Connection>();
     readonly #open = new Set<string>();
     readonly #openingEndpoints = new Set<string>();
@@ -85,6 +86,7 @@ export class HaritoraX {
             emitter: this.#emitter,
             log: this.#log,
             bleTrackerTimeoutMs: options.bleTrackerTimeoutMs,
+            devicesEventPayload: options.devicesEventPayload,
         });
         this.#dongle = new DongleController({
             emitter: this.#emitter,
@@ -247,6 +249,7 @@ export class HaritoraX {
         }
 
         this.#endpoints = [...merged.values()];
+        this.#endpointsViewCache = undefined;
 
         this.#log.info(`Discovered ${this.#endpoints.length} endpoint(s)`, {
             ids: this.#endpoints.map((descriptor) => descriptor.id).join(","),
@@ -266,6 +269,11 @@ export class HaritoraX {
 
     getEndpoints(): EndpointDescriptor[] {
         return this.#endpoints.map((endpoint) => ({ ...endpoint }));
+    }
+
+    getEndpointsView(): readonly Readonly<EndpointDescriptor>[] {
+        this.#endpointsViewCache ??= Object.freeze(this.#endpoints.map((endpoint) => Object.freeze({ ...endpoint })));
+        return this.#endpointsViewCache;
     }
 
     getDevices(): DeviceSnapshot[] {
@@ -577,6 +585,7 @@ export class HaritoraX {
         this.#openingEndpoints.clear();
         this.#lostWhileOpening.clear();
         this.#endpoints = [];
+        this.#endpointsViewCache = undefined;
         this.#endpointOwners.clear();
         this.#handlers.clear();
         this.#registry.dispose();
@@ -656,8 +665,12 @@ export class HaritoraX {
     }
 
     #applyChannel(endpointId: string, channel: number): void {
-        const descriptor = this.#endpoints.find((endpoint) => endpoint.id === endpointId);
-        if (descriptor) descriptor.channel = channel;
+        const index = this.#endpoints.findIndex((endpoint) => endpoint.id === endpointId);
+        const descriptor = this.#endpoints[index];
+        if (descriptor && descriptor.channel !== channel) {
+            this.#endpoints[index] = { ...descriptor, channel };
+            this.#endpointsViewCache = undefined;
+        }
 
         this.#log.info(`Channel of ${endpointId} is ${channel}`);
         this.#emitter.emit("channel", { endpointId, channel });
@@ -794,4 +807,6 @@ export interface HaritoraXOptions {
     pairingTimeoutMs?: number;
     // how long BLE trackers may be silent before emitting tracker:disconnected, default 3 s
     bleTrackerTimeoutMs?: number;
+    // emit legacy `devices` snapshot payloads (default true), so you can listen to `devices` events instead of `devices:changed` and calling the getters
+    devicesEventPayload?: boolean;
 }

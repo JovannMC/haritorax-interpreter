@@ -1067,6 +1067,13 @@ export class DongleController {
 
     #forgetIdentity(endpointId: string, slot: string): void {
         const key = endpointSlotKey(endpointId, slot);
+        const register = this.#registers.get(endpointId);
+        if (register) {
+            this.#registers.set(endpointId, {
+                ...register,
+                unpaired: register.unpaired | (1 << Number(slot)),
+            });
+        }
         this.#identities.delete(key);
         this.#buttons.delete(key);
         this.#settingsEchoes.delete(key);

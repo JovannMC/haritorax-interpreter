@@ -22,6 +22,7 @@ export interface DeviceRegistryOptions {
     emitter: Emitter;
     log: Logger;
     bleTrackerTimeoutMs?: number;
+    devicesEventPayload?: boolean;
 }
 
 export interface DeviceRegistration {
@@ -42,16 +43,20 @@ export class DeviceRegistry {
     readonly #emitter: Emitter;
     readonly #log: Logger;
     readonly #bleTrackerTimeoutMs: number;
+    readonly #devicesEventPayload: boolean;
 
     // deviceId is the device serial number
     readonly #devices = new Map<string, DeviceSnapshot>();
     readonly #registrations = new Map<string, Map<string, DeviceRegistration>>();
     readonly #trackers = new Map<string, TrackerState>();
+    #devicesEmitQueued = false;
+    #disposed = false;
 
     constructor(options: DeviceRegistryOptions) {
         this.#emitter = options.emitter;
         this.#log = options.log;
         this.#bleTrackerTimeoutMs = options.bleTrackerTimeoutMs ?? DEFAULT_BLE_TRACKER_TIMEOUT_MS;
+        this.#devicesEventPayload = options.devicesEventPayload ?? true;
         if (!Number.isFinite(this.#bleTrackerTimeoutMs) || this.#bleTrackerTimeoutMs <= 0) {
             throw new RangeError("bleTrackerTimeoutMs must be a positive finite number");
         }
@@ -472,6 +477,7 @@ export class DeviceRegistry {
     }
 
     dispose(): void {
+        this.#disposed = true;
         for (const tracker of this.#trackers.values()) clearTrackerTimeout(tracker);
         this.#trackers.clear();
         this.#registrations.clear();
@@ -600,7 +606,17 @@ export class DeviceRegistry {
     }
 
     #emitDevices(): void {
-        this.#emitter.emit("devices", { devices: this.listDevices().map(copyDeviceSnapshot) });
+        if (this.#disposed) return;
+        if (this.#devicesEventPayload) {
+            this.#emitter.emit("devices", { devices: this.listDevices().map(copyDeviceSnapshot) });
+        }
+        if (this.#devicesEmitQueued) return;
+
+        this.#devicesEmitQueued = true;
+        queueMicrotask(() => {
+            this.#devicesEmitQueued = false;
+            if (!this.#disposed) this.#emitter.emit("devices:changed", undefined);
+        });
     }
 }
 

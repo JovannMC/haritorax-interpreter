@@ -195,6 +195,8 @@ export interface Events {
     error: HaritoraXErrorEvent;
     log: LogEntry;
     devices: { devices: DeviceSnapshot[] };
+    // coalesced signal for any device/endpoint/tracker changes, so you can read the current state with the getters
+    "devices:changed": undefined;
 
     // "endpoint" is the port/peripheral being talked to
     // for example, a single port from the GX dongle or single BLE peripheral

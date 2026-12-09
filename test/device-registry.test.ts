@@ -5,10 +5,14 @@ import { Emitter } from "../dist/lib/emitter.js";
 import { Logger } from "../dist/lib/logging.js";
 import type { TrackerSettings } from "../dist/types.js";
 
-function create(bleTrackerTimeoutMs?: number) {
+function create(bleTrackerTimeoutMs?: number, devicesEventPayload = true) {
     const emitter = new Emitter();
-    const registry = new DeviceRegistry({ emitter, log: new Logger("silent"), bleTrackerTimeoutMs });
+    const registry = new DeviceRegistry({ emitter, log: new Logger("silent"), bleTrackerTimeoutMs, devicesEventPayload });
     return { emitter, registry };
+}
+
+function flushMicrotasks(): Promise<void> {
+    return new Promise((resolve) => queueMicrotask(resolve));
 }
 
 function registration(overrides: Partial<DeviceRegistration> = {}): DeviceRegistration {
@@ -84,19 +88,21 @@ describe("device registry", () => {
         assert.deepEqual(identified, ["AAAAA7:AAAAA7:0:chest"]);
     });
 
-    it("disconnects trackers before devices when an endpoint goes away", () => {
+    it("disconnects trackers before devices when an endpoint goes away", async () => {
         const { emitter, registry } = create();
         registry.register(registration());
         registry.register(registration({ deviceId: "B1TEST", slot: "1" }));
+        await flushMicrotasks();
 
         const order: string[] = [];
         emitter.on("tracker:disconnected", ({ trackerId }) => order.push(`tracker:${trackerId}`));
         emitter.on("device:disconnected", ({ deviceId }) => order.push(`device:${deviceId}`));
-        emitter.on("devices", ({ devices }) => order.push(`devices:${devices.length}`));
+        emitter.on("devices", () => order.push("devices"));
 
         registry.removeDevicesAtEndpoint("COM4", "requested");
+        await flushMicrotasks();
 
-        assert.deepEqual(order, ["tracker:AAAAA7:0", "tracker:B1TEST:0", "device:AAAAA7", "device:B1TEST", "devices:0"]);
+        assert.deepEqual(order, ["tracker:AAAAA7:0", "tracker:B1TEST:0", "device:AAAAA7", "device:B1TEST", "devices"]);
         assert.deepEqual(registry.listDevices(), []);
     });
 
@@ -165,43 +171,48 @@ describe("device registry", () => {
         assert.equal(registry.getTracker(tracker.trackerId), undefined);
     });
 
-    it("keeps tracker recovery events before IMU status events", () => {
+    it("preserves devices payload timing and coalesces the change notification", async () => {
         mock.timers.enable({ apis: ["setTimeout", "Date"] });
         try {
             const { emitter, registry } = create();
             registry.register(registration({ connection: "ble" }));
+            await flushMicrotasks();
             const events: string[] = [];
             emitter.on("tracker:disconnected", () => events.push("disconnected"));
             emitter.on("tracker:connected", () => events.push("connected"));
             emitter.on("devices", () => events.push("devices"));
+            emitter.on("devices:changed", () => events.push("devices:changed"));
             emitter.on("mag", () => events.push("mag"));
             emitter.on("tap", () => events.push("tap"));
 
             mock.timers.tick(3_000);
             events.length = 0;
             assert.ok(registry.trackerSeenWithImuStatus("AAAAA7:0", "okay", 1));
+            await flushMicrotasks();
 
-            // every snapshot mutation now re-sends `devices`, so a caching consumer stays correct
-            assert.deepEqual(events, ["connected", "devices", "mag", "devices", "tap", "devices"]);
+            assert.deepEqual(events, ["connected", "devices", "mag", "devices", "tap", "devices", "devices:changed"]);
         } finally {
             mock.timers.reset();
         }
     });
 
-    it("re-sends devices for battery, RSSI, accuracy and status mutations", () => {
+    it("preserves per-mutation device snapshots and coalesces the lightweight signal", async () => {
         const { emitter, registry } = create();
         const device = registry.register(registration());
+        await flushMicrotasks();
 
-        const snapshots: Array<Array<number | null | undefined>> = [];
-        emitter.on("devices", ({ devices }) => {
-            const current = devices.find((entry) => entry.deviceId === "AAAAA7");
-            snapshots.push([
-                current?.battery?.level,
-                current?.trackers[0]?.rssi,
-                current?.trackers[0]?.accelAccuracy,
-                current?.trackers[0]?.mag === undefined ? undefined : 1,
-            ]);
+        const states: Array<{ battery?: number | null; rssi?: number; accelAccuracy?: number; mag?: string }> = [];
+        let changedCount = 0;
+        emitter.on("devices", (payload) => {
+            const current = payload.devices.find((entry) => entry.deviceId === "AAAAA7");
+            states.push({
+                battery: current?.battery?.level,
+                rssi: current?.trackers[0]?.rssi,
+                accelAccuracy: current?.trackers[0]?.accelAccuracy,
+                mag: current?.trackers[0]?.mag,
+            });
         });
+        emitter.on("devices:changed", () => changedCount++);
 
         registry.setBattery("AAAAA7", {
             deviceId: device.deviceId,
@@ -213,18 +224,22 @@ describe("device registry", () => {
         registry.setRssi("AAAAA7:0", -64, -70);
         registry.setAccelAccuracy("AAAAA7:0", 2);
         registry.setMag("AAAAA7:0", "great");
+        assert.equal(states.length, 4, "legacy snapshots remain synchronous and per mutation");
+        await flushMicrotasks();
 
-        assert.equal(snapshots.length, 4, "one devices event per mutation");
-        // each event carries the value that just changed, so a cached payload is never stale
-        assert.equal(snapshots[0]?.[0], 80);
-        assert.equal(snapshots[1]?.[1], -64);
-        assert.equal(snapshots[2]?.[2], 2);
-        assert.equal(snapshots[3]?.[3], 1);
+        assert.deepEqual(states, [
+            { battery: 80, rssi: undefined, accelAccuracy: undefined, mag: undefined },
+            { battery: 80, rssi: -64, accelAccuracy: undefined, mag: undefined },
+            { battery: 80, rssi: -64, accelAccuracy: 2, mag: undefined },
+            { battery: 80, rssi: -64, accelAccuracy: 2, mag: "great" },
+        ]);
+        assert.equal(changedCount, 1, "same-turn mutations coalesce to one lightweight signal");
     });
 
-    it("does not re-send devices when a value did not change", () => {
+    it("does not emit for unchanged values and coalesces only the lightweight signal", async () => {
         const { emitter, registry } = create();
         registry.register(registration({ connection: "ble" }));
+        await flushMicrotasks();
 
         const battery = {
             deviceId: "AAAAA7",
@@ -235,8 +250,10 @@ describe("device registry", () => {
         };
         registry.setBattery("AAAAA7", battery);
 
-        let count = 0;
-        emitter.on("devices", () => count++);
+        let snapshotCount = 0;
+        let changedCount = 0;
+        emitter.on("devices", () => snapshotCount++);
+        emitter.on("devices:changed", () => changedCount++);
 
         // only the timestamp differs: nothing a snapshot consumer renders changed
         registry.setBattery("AAAAA7", { ...battery, timestamp: Date.now() + 1_000 });
@@ -248,30 +265,36 @@ describe("device registry", () => {
         registry.setMag("AAAAA7:0", "great");
         registry.setTap("AAAAA7:0", 1);
         registry.setTap("AAAAA7:0", 1);
+        assert.equal(snapshotCount, 4, "the legacy event keeps its per-change behavior");
+        await flushMicrotasks();
 
-        assert.equal(count, 4, "only the first of each value pair emits");
+        assert.equal(changedCount, 1, "the changed values share one coalesced signal");
     });
 
-    it("does not re-send devices for an identical identity frame", () => {
+    it("does not emit devices for an identical identity frame", async () => {
         const { emitter, registry } = create();
         registry.register(registration());
+        await flushMicrotasks();
 
         let count = 0;
         emitter.on("devices", () => count++);
 
         for (let index = 0; index < 100; index++) registry.register(registration());
+        await flushMicrotasks();
 
         assert.equal(count, 0, "a repeated info frame changes nothing");
     });
 
-    it("re-sends devices when an identity frame really changes a field", () => {
+    it("emits devices when an identity frame really changes a field", async () => {
         const { emitter, registry } = create();
         registry.register(registration());
+        await flushMicrotasks();
 
         let count = 0;
         emitter.on("devices", () => count++);
 
         registry.register(registration({ version: "1.0.30" }));
+        await flushMicrotasks();
 
         assert.equal(count, 1);
         assert.equal(registry.getDevice("AAAAA7")?.version, "1.0.30");

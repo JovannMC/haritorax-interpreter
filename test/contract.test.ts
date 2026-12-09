@@ -92,6 +92,65 @@ describe("connection contract", () => {
         assert.equal(app.getEndpoints().length, 2);
     });
 
+    it("caches the immutable endpoint view but keeps getEndpoints defensive", async () => {
+        const endpointIds = ["COM4"];
+        const connection = memoryConnection(endpointIds);
+        const app = createHaritoraX({ connections: [connection], logLevel: "silent" });
+
+        await app.discover();
+        const first = app.getEndpoints();
+        const second = app.getEndpoints();
+        const view = app.getEndpointsView();
+
+        assert.notEqual(first, second, "callers receive independent arrays");
+        assert.notEqual(first[0], second[0], "the existing getter keeps returning independent descriptors");
+        first[0]!.displayName = "mutated";
+        assert.equal(second[0]?.displayName, "COM4");
+        assert.equal(app.getEndpointsView(), view, "the immutable view is cached");
+        assert.ok(Object.isFrozen(view));
+        assert.ok(Object.isFrozen(view[0]));
+        first.length = 0;
+        assert.equal(app.getEndpoints().length, 1, "mutating a returned array cannot alter internal state");
+
+        await app.connect("COM4");
+        connection.emitFrame("COM4", "o:3040");
+
+        const afterChannelUpdate = app.getEndpointsView();
+        assert.notEqual(afterChannelUpdate, view, "channel updates invalidate the cached view");
+        assert.equal(afterChannelUpdate[0]?.channel, 4);
+        assert.equal(view[0]?.channel, undefined, "previous views remain unchanged");
+
+        endpointIds.push("COM5");
+        await app.discover();
+        assert.equal(app.getEndpointsView().length, 2, "a new scan refreshes the cached view");
+    });
+
+    it("can disable legacy device snapshots and use the coalesced change event", async () => {
+        const connection = memoryConnection();
+        const app = createHaritoraX({
+            connections: [connection],
+            logLevel: "silent",
+            devicesEventPayload: false,
+        });
+        await app.discover();
+        await app.connect("COM4");
+
+        let legacyEvents = 0;
+        let changedEvents = 0;
+        app.on("devices", () => legacyEvents++);
+        app.on("devices:changed", () => changedEvents++);
+
+        connection.emitFrame("COM4", 'i0:{"version":"1.0.22","model":"mc3s","serial no":"AAAAA7"}');
+
+        assert.equal(legacyEvents, 0);
+        assert.equal(changedEvents, 0, "the change event is deferred to a microtask");
+        assert.ok(app.getDevice("AAAAA7"));
+
+        await setImmediate();
+        assert.equal(legacyEvents, 0);
+        assert.equal(changedEvents, 1);
+    });
+
     it("returns live device views that skip the copy but must not be retained", async () => {
         const connection = memoryConnection();
         const app = createHaritoraX({ connections: [connection], logLevel: "silent" });

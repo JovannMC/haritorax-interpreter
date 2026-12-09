@@ -1053,6 +1053,34 @@ describe("pairing", () => {
         assert.equal(app.getBodyPart("AAAAA7:0"), undefined);
     });
 
+    it("allows pairing immediately after unpairing a previously occupied slot", async () => {
+        const { app, serial } = await connected();
+        serial.emitFrame("o:3040");
+        serial.emitFrame("r:310");
+
+        await app.unpair("COM4", 0);
+        serial.writes.length = 0;
+
+        mock.timers.enable({ apis: ["setTimeout"] });
+        try {
+            const pending = app.pair("COM4", 0);
+            await flush();
+            assert.deepEqual(serial.writes, ["COM4:o:1140"]);
+
+            mock.timers.tick(1_000);
+            await flush();
+            assert.deepEqual(serial.writes, ["COM4:o:1140", "COM4:o:1040"]);
+
+            serial.emitFrame("r:301");
+            serial.emitFrame("r:310");
+            await pending;
+        } finally {
+            mock.timers.reset();
+        }
+
+        assert.deepEqual(serial.writes, ["COM4:o:1140", "COM4:o:1040", "COM4:o:3040", "COM4:r0:"]);
+    });
+
     it("leaves the other slot's device after unpairing one slot", async () => {
         const { app, serial } = await connected();
         serial.emitFrame(INFO);
