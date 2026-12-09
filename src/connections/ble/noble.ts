@@ -64,6 +64,7 @@ class NobleBleBackend implements BleBackend {
     readonly #rssiHandlers = new Set<(peripheralId: string, rssi: number) => void>();
 
     readonly #guardedCharacteristics = new WeakSet<Characteristic>();
+    readonly #guardedPeripherals = new WeakSet<Peripheral>();
     readonly #errors = new ErrorChannel();
     readonly #adapterWaiters = new Set<(error: HaritoraXError) => void>();
     #disposed = false;
@@ -155,7 +156,10 @@ class NobleBleBackend implements BleBackend {
         let finishForTarget!: () => void;
         const targetFound = new Promise<void>((resolve) => (finishForTarget = resolve));
         const onDiscover = (peripheral: Peripheral): void => {
-            if (!this.#peripherals.has(peripheral.id)) peripheral.on("error", () => {});
+            if (!this.#guardedPeripherals.has(peripheral)) {
+                this.#guardedPeripherals.add(peripheral);
+                peripheral.on("error", () => {});
+            }
 
             this.#peripherals.set(peripheral.id, peripheral);
 
