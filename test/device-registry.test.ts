@@ -3,7 +3,7 @@ import { describe, it, mock } from "node:test";
 import { DeviceRegistry, type DeviceRegistration } from "../dist/core/device-registry.js";
 import { Emitter } from "../dist/lib/emitter.js";
 import { Logger } from "../dist/lib/logging.js";
-import type { TrackerSettings } from "../dist/types.js";
+import type { Events, TrackerSettings } from "../dist/types.js";
 
 function create(bleTrackerTimeoutMs?: number, devicesEventPayload = true) {
     const emitter = new Emitter();
@@ -306,13 +306,13 @@ describe("device registry", () => {
             const { emitter, registry } = create(2_500);
             registry.register(registration({ connection: "ble" }));
 
-            const disconnected: string[] = [];
-            emitter.on("tracker:disconnected", ({ trackerId, reason }) => disconnected.push(`${trackerId}:${reason}`));
+            const disconnected: Events["tracker:disconnected"][] = [];
+            emitter.on("tracker:disconnected", (event) => disconnected.push(event));
 
             mock.timers.tick(2_499);
             assert.deepEqual(disconnected, []);
             mock.timers.tick(1);
-            assert.deepEqual(disconnected, ["AAAAA7:0:timeout"]);
+            assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "timeout", timeoutMs: 2_500 }]);
         } finally {
             mock.timers.reset();
         }
@@ -324,16 +324,54 @@ describe("device registry", () => {
             const { emitter, registry } = create();
             registry.register(registration({ connection: "ble" }));
 
-            const disconnected: string[] = [];
-            emitter.on("tracker:disconnected", ({ trackerId, reason }) => disconnected.push(`${trackerId}:${reason}`));
+            const disconnected: Events["tracker:disconnected"][] = [];
+            emitter.on("tracker:disconnected", (event) => disconnected.push(event));
 
             mock.timers.tick(2_999);
             assert.deepEqual(disconnected, []);
             mock.timers.tick(1);
-            assert.deepEqual(disconnected, ["AAAAA7:0:timeout"]);
+            assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "timeout", timeoutMs: 3_000 }]);
         } finally {
             mock.timers.reset();
         }
+    });
+
+    it("includes the timeout duration when a tracker is marked lost due to timeout", () => {
+        const { emitter, registry } = create(2_500);
+        registry.register(registration({ connection: "ble" }));
+
+        const disconnected: Events["tracker:disconnected"][] = [];
+        emitter.on("tracker:disconnected", (event) => disconnected.push(event));
+
+        registry.markTrackerLost("AAAAA7:0", "timeout");
+
+        assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "timeout", timeoutMs: 2_500 }]);
+    });
+
+    it("includes the timeout duration when disconnecting a tracker with timeout reason", () => {
+        const { emitter, registry } = create(2_500);
+        const tracker = registry.register(registration({ connection: "ble" })).trackers[0];
+        assert.ok(tracker);
+
+        const disconnected: Events["tracker:disconnected"][] = [];
+        emitter.on("tracker:disconnected", (event) => disconnected.push(event));
+
+        registry.disconnectTracker(tracker, "timeout");
+
+        assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "timeout", timeoutMs: 2_500 }]);
+    });
+
+    it("omits the timeout duration for non-timeout disconnect reasons", () => {
+        const { emitter, registry } = create(2_500);
+        const tracker = registry.register(registration({ connection: "ble" })).trackers[0];
+        assert.ok(tracker);
+
+        const disconnected: Events["tracker:disconnected"][] = [];
+        emitter.on("tracker:disconnected", (event) => disconnected.push(event));
+
+        registry.disconnectTracker(tracker, "remote");
+
+        assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "remote" }]);
     });
 
     it("clears rssi when a tracker times out", () => {

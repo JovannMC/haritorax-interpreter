@@ -351,6 +351,7 @@ export class DeviceRegistry {
             trackerId: tracker.trackerId,
             deviceId: tracker.deviceId,
             reason,
+            ...(reason === "timeout" && state ? { timeoutMs: state.timeoutMs } : {}),
         });
     }
 
@@ -431,6 +432,7 @@ export class DeviceRegistry {
             trackerId: state.snapshot.trackerId,
             deviceId: state.snapshot.deviceId,
             reason,
+            ...(reason === "timeout" ? { timeoutMs: state.timeoutMs } : {}),
         });
         this.#emitDevices();
         return true;
@@ -586,6 +588,7 @@ export class DeviceRegistry {
                 trackerId: state.snapshot.trackerId,
                 deviceId: state.snapshot.deviceId,
                 reason: "timeout",
+                timeoutMs: state.timeoutMs,
             });
             this.#emitDevices();
         }, delayMs);

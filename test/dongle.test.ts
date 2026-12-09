@@ -3,7 +3,7 @@ import { describe, it, mock } from "node:test";
 import { fromByteArray as encodeBase64, toByteArray as decodeBase64 } from "base64-js";
 import { createHaritoraX } from "../dist/index.js";
 import type { Frame, ListOptions } from "../dist/connections/contract.js";
-import type { DisconnectReason, TrackerSettings, Unsubscribe } from "../dist/types.js";
+import type { DisconnectReason, Events, TrackerSettings, Unsubscribe } from "../dist/types.js";
 import { unrefTimerIfSupported } from "../dist/core/controller/dongle-controller.js";
 import {
     bodyPartCommands,
@@ -786,12 +786,12 @@ describe("tracker lifecycle", () => {
         try {
             serial.emitFrame(INFO);
 
-            const disconnected: Array<{ trackerId: string; deviceId: string; reason: string }> = [];
+            const disconnected: Events["tracker:disconnected"][] = [];
             app.on("tracker:disconnected", (event) => disconnected.push(event));
 
             mock.timers.tick(10_000);
 
-            assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "timeout" }]);
+            assert.deepEqual(disconnected, [{ trackerId: "AAAAA7:0", deviceId: "AAAAA7", reason: "timeout", timeoutMs: 10_000 }]);
             assert.equal(app.getTracker("AAAAA7:0")?.connected, false);
             assert.equal(app.getDevices().length, 1);
         } finally {

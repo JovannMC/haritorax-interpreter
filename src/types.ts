@@ -220,7 +220,13 @@ export interface Events {
 
     // "tracker" is an individual IMU of a device
     "tracker:connected": { trackerId: string; deviceId: string; endpointId: string; bodyPart: BodyPart };
-    "tracker:disconnected": { trackerId: string; deviceId: string; reason: DisconnectReason };
+    "tracker:disconnected": {
+        trackerId: string;
+        deviceId: string;
+        reason: DisconnectReason;
+        // present when the tracker disconnects due to its configured silence timeout
+        timeoutMs?: number;
+    };
 
     imu: ImuSample;
     battery: BatteryInfo;
